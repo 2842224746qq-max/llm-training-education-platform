@@ -94,6 +94,17 @@ const api = {
   submitWork: (teamId, body) =>
     request(`/api/teams/${teamId}/submissions`, { method: "POST", body }),
   submissions: (teamId) => request(`/api/teams/${teamId}/submissions`),
+
+  /* 大模型应用 */
+  chatModels: () => request("/api/chat/models"),
+  chatSend: (body) => request("/api/chat", { method: "POST", body }),
+  chatSessions: () => request("/api/chat/sessions"),
+  chatCreateSession: (body) => request("/api/chat/sessions", { method: "POST", body }),
+  chatDeleteSession: (id) => request(`/api/chat/sessions/${id}`, { method: "DELETE" }),
+  chatMessages: (id) => request(`/api/chat/sessions/${id}/messages`),
+  chatFeedback: (logId, value) =>
+    request(`/api/chat/${logId}/feedback`, { method: "POST", body: { value } }),
+  chatLogs: (limit = 20) => request(`/api/chat/logs?limit=${limit}`),
 };
 
 /* ---------- 通用 UI 工具 ---------- */

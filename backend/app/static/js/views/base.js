@@ -1,4 +1,4 @@
-/* 视图：大模型应用 / 大模型开发平台 / 404 */
+/* 视图：大模型开发平台 / 404 */
 (function () {
   const I = window.ICONS;
 
@@ -9,21 +9,6 @@
       <div class="card-head"><span class="icon">${icon}</span><h3>${title}</h3></div>
       <div class="card-body"><p class="entry-desc">${desc}</p></div>
     </div>`;
-
-  window.VIEWS.apps = {
-    async render(root) {
-      root.innerHTML = `
-        <h2 class="section-title">大模型应用</h2>
-        <div class="grid-3">
-          ${card(I.monitor, "文本对话", "选择模型进行多轮对话，支持温度、最大长度等参数调节")}
-          ${card(I.cloud, "图片理解", "上传图片让模型描述画面内容、提取图表信息")}
-          ${card(I.book, "语音交互", "请求式语音识别与合成，适合课堂演示")}
-        </div>
-        <p class="muted" style="margin-top:18px">
-          模型接入在后续版本开放；本版本已完成课堂平台、竞赛报名系统与管理系统的完整流程。
-        </p>`;
-    },
-  };
 
   window.VIEWS.dev = {
     async render(root) {

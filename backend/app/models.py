@@ -1,4 +1,4 @@
-"""数据模型：用户、课程、竞赛队伍、资源与配额。"""
+"""数据模型：用户、课程、竞赛队伍、资源与配额、大模型调用记录。"""
 
 from __future__ import annotations
 
@@ -160,3 +160,51 @@ class OperationLog(Base):
 
 def as_dict(model: Any) -> dict[str, Any]:
     return {c.name: getattr(model, c.name) for c in model.__table__.columns}
+
+
+class ChatSession(Base):
+    """一次连续对话；按用户隔离，删除会话时连带删除消息。"""
+
+    __tablename__ = "chat_sessions"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    title: Mapped[str] = mapped_column(String(64), default="新的对话")
+    model: Mapped[str] = mapped_column(String(64), default="text-chat")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+
+
+class ChatMessage(Base):
+    __tablename__ = "chat_messages"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    session_id: Mapped[int] = mapped_column(
+        ForeignKey("chat_sessions.id", ondelete="CASCADE"), index=True
+    )
+    role: Mapped[str] = mapped_column(String(16), default="user")  # user / assistant
+    content: Mapped[str] = mapped_column(Text, default="")
+    provider: Mapped[str] = mapped_column(String(16), default="")
+    model: Mapped[str] = mapped_column(String(64), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+
+
+class ChatLog(Base):
+    """调用记录：参数、耗时、token 用量与 👍/👎 反馈，供教学分析导出。"""
+
+    __tablename__ = "chat_logs"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    session_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    model: Mapped[str] = mapped_column(String(64), default="text-chat")
+    provider: Mapped[str] = mapped_column(String(16), default="mock")
+    temperature: Mapped[float] = mapped_column(default=0.7)
+    max_tokens: Mapped[int] = mapped_column(Integer, default=1024)
+    prompt_chars: Mapped[int] = mapped_column(Integer, default=0)
+    reply_chars: Mapped[int] = mapped_column(Integer, default=0)
+    latency_ms: Mapped[int] = mapped_column(Integer, default=0)
+    prompt_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    completion_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    feedback: Mapped[int] = mapped_column(Integer, default=0)  # 0 未评 / 1 赞 / -1 踩
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now)

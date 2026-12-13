@@ -453,3 +453,127 @@ def test_competition_list_marks_my_team(client, student):
 
     mine = client.get("/api/competitions", headers=student).json()["items"]
     assert any(item["my_team_id"] for item in mine)
+
+
+# ---------------------------------------------------------------- 大模型应用
+def test_chat_models_expose_backend_status(client, student):
+    resp = client.get("/api/chat/models", headers=student)
+    assert resp.status_code == 200
+    data = resp.json()
+    assert data["backend_provider"] in {"ollama", "openai", "mock"}
+    assert data["backend_model"]
+    assert len(data["items"]) >= 4
+    first = data["items"][0]
+    assert {"id", "name", "kind", "summary", "scenes", "priority"} <= set(first)
+    assert client.get("/api/chat/models").status_code == 401
+
+
+def test_chat_send_creates_session_and_log(client, student, monkeypatch):
+    from app import ai
+
+    # 固定成演示引擎，测试不依赖本机是否装了 Ollama
+    monkeypatch.setenv("PLATFORM_LLM_PROVIDER", "mock")
+    monkeypatch.setattr(ai, "PROVIDER", "mock")
+
+    resp = client.post(
+        "/api/chat",
+        headers=student,
+        json={"message": "什么是温度参数？", "temperature": 0.9, "max_tokens": 256},
+    )
+    assert resp.status_code == 200, resp.text
+    data = resp.json()
+    assert data["provider"] == "mock"
+    assert data["session_id"] > 0 and data["log_id"] > 0
+    assert data["reply"].strip()
+    assert data["prompt_chars"] == len("什么是温度参数？")
+    assert data["prompt_tokens"] >= 0 and data["completion_tokens"] >= 0
+
+    # 会话被自动创建并带上首句标题
+    sessions = client.get("/api/chat/sessions", headers=student).json()["items"]
+    assert any(s["id"] == data["session_id"] for s in sessions)
+    assert sessions[0]["title"]
+
+    # 一问一答两条消息，顺序为先 user 后 assistant
+    msgs = client.get(f"/api/chat/sessions/{data['session_id']}/messages", headers=student).json()
+    assert [m["role"] for m in msgs["items"]] == ["user", "assistant"]
+    assert msgs["items"][1]["content"] == data["reply"]
+
+    # 续接同一会话会累积历史
+    again = client.post(
+        "/api/chat",
+        headers=student,
+        json={"message": "再举个例子", "session_id": data["session_id"]},
+    )
+    assert again.status_code == 200
+    assert again.json()["session_id"] == data["session_id"]
+    msgs = client.get(f"/api/chat/sessions/{data['session_id']}/messages", headers=student).json()
+    assert len(msgs["items"]) == 4
+
+    logs = client.get("/api/chat/logs?limit=5", headers=student).json()
+    assert logs["total"] >= 2
+    assert {"model", "provider", "temperature", "latency_ms"} <= set(logs["items"][0])
+
+
+def test_chat_rejects_bad_input(client, student):
+    assert client.post("/api/chat", headers=student, json={"message": "  "}).status_code == 422
+    assert (
+        client.post("/api/chat", headers=student, json={"message": "x", "temperature": 5}).status_code
+        == 422
+    )
+    assert (
+        client.post("/api/chat", headers=student, json={"message": "x", "max_tokens": 1}).status_code
+        == 422
+    )
+    assert (
+        client.post("/api/chat", headers=student, json={"message": "x", "session_id": 99999}).status_code
+        == 404
+    )
+
+
+def test_chat_session_isolation_and_delete(client, student, admin, monkeypatch):
+    from app import ai
+
+    monkeypatch.setattr(ai, "PROVIDER", "mock")
+    created = client.post("/api/chat/sessions", headers=student, json={"title": "隔离测试"}).json()
+    sid = created["id"]
+    assert created["title"] == "隔离测试"
+
+    # 别人的会话不可读、不可续写、不可删
+    assert client.get(f"/api/chat/sessions/{sid}/messages", headers=admin).status_code == 404
+    assert (
+        client.post("/api/chat", headers=admin, json={"message": "x", "session_id": sid}).status_code
+        == 404
+    )
+    assert client.delete(f"/api/chat/sessions/{sid}", headers=admin).status_code == 404
+
+    assert client.delete(f"/api/chat/sessions/{sid}", headers=student).json()["ok"] is True
+    left = client.get("/api/chat/sessions", headers=student).json()["items"]
+    assert all(s["id"] != sid for s in left)
+
+
+def test_chat_feedback_and_log_visibility(client, student, admin, monkeypatch):
+    from app import ai
+
+    monkeypatch.setattr(ai, "PROVIDER", "mock")
+    reply = client.post("/api/chat", headers=student, json={"message": "RAG 是什么"}).json()
+    log_id = reply["log_id"]
+
+    ok = client.post(f"/api/chat/{log_id}/feedback", headers=student, json={"value": 1})
+    assert ok.status_code == 200 and ok.json()["feedback"] == 1
+
+    down = client.post(f"/api/chat/{log_id}/feedback", headers=student, json={"value": -1})
+    assert down.json()["feedback"] == -1
+
+    assert (
+        client.post(f"/api/chat/{log_id}/feedback", headers=student, json={"value": 2}).status_code
+        == 422
+    )
+    # 不能给别人的记录评分
+    assert (
+        client.post(f"/api/chat/{log_id}/feedback", headers=admin, json={"value": 1}).status_code
+        == 404
+    )
+
+    # 管理员看到的是全量记录
+    all_logs = client.get("/api/chat/logs?limit=100", headers=admin).json()
+    assert any(item["id"] == log_id for item in all_logs["items"])

@@ -205,3 +205,82 @@ class CompetitionStats(BaseModel):
     competitions: int
     teams: int
     pending_review: int
+
+
+class ModelCard(BaseModel):
+    id: str
+    name: str
+    kind: str  # text / vision / agent
+    provider: str
+    params: str
+    summary: str
+    scenes: list[str]
+    priority: str
+
+
+class ModelList(BaseModel):
+    backend_provider: str
+    backend_model: str
+    backend_online: bool
+    items: list[ModelCard]
+
+
+class ChatRequest(BaseModel):
+    message: str = Field(min_length=1, max_length=4000)
+    session_id: int | None = None
+    model: str = "text-chat"
+    system: str = ""
+    temperature: float = Field(default=0.7, ge=0.0, le=2.0)
+    max_tokens: int = Field(default=1024, ge=16, le=4096)
+
+
+class ChatReply(BaseModel):
+    session_id: int
+    log_id: int
+    reply: str
+    provider: str
+    model: str
+    latency_ms: int
+    prompt_tokens: int
+    completion_tokens: int
+    prompt_chars: int
+    feedback: int
+
+
+class SessionCreate(BaseModel):
+    title: str = ""
+    model: str = "text-chat"
+
+
+class SessionOut(BaseModel):
+    id: int
+    title: str
+    model: str
+    created_at: datetime
+    updated_at: datetime
+
+
+class SessionList(BaseModel):
+    items: list[SessionOut]
+
+
+class FeedbackIn(BaseModel):
+    value: int = Field(ge=-1, le=1)
+
+
+class ChatLogOut(BaseModel):
+    id: int
+    model: str
+    provider: str
+    temperature: float
+    prompt_chars: int
+    reply_chars: int
+    latency_ms: int
+    prompt_tokens: int
+    completion_tokens: int
+    created_at: datetime
+
+
+class ChatLogList(BaseModel):
+    total: int
+    items: list[ChatLogOut]

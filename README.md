@@ -1,6 +1,6 @@
 # 大模型教学平台（后端接口 + 简易前端）
 
-面向院校人工智能教学的平台原型，覆盖 **用户管理、竞赛报名、课程平台** 三条主线，
+面向院校人工智能教学的平台原型，覆盖 **大模型应用、用户管理、竞赛报名、课程平台** 四条主线，
 后端使用 FastAPI 提供接口，前端为原生 HTML/CSS/JS 单页应用，依赖与运行环境由 **uv** 统一管理。
 
 界面参照《整体架构与功能说明》的产品域划分：顶部导航为大模型应用 / 大模型开发平台 / 课堂平台 /
@@ -26,7 +26,8 @@ backend/app/
   deps.py            # 依赖注入：当前用户、角色校验
   monitoring.py      # CPU / GPU / 存储采集
   seed.py            # 初始账号、课程、赛事、资源
-  routers/           # auth / users / system / resources / courses / competitions
+  ai.py              # 模型调用出口：Ollama / OpenAI 兼容接口 / 演示引擎
+  routers/           # auth / users / system / resources / courses / competitions / chat
   static/            # 单页前端（index.html、login.html、css、js）
 tests/test_api.py    # 接口测试
 ```
@@ -84,6 +85,31 @@ uv run pytest
 | POST | `/api/teams/{id}/members` | 邀请队员（队长） |
 | DELETE | `/api/teams/{id}/members/{uid}` | 移除队员（队长） |
 | POST | `/api/teams/{id}/submissions` | 提交作品（需校审通过） |
+| GET | `/api/chat/models` | 模型广场：能力卡片 + 当前实际生效的后端与模型名 |
+| POST | `/api/chat` | 对话：可续接 `session_id`，落库消息与调用记录 |
+| GET | `/api/chat/sessions` | 我的历史对话 |
+| POST | `/api/chat/sessions` | 新建空会话 |
+| DELETE | `/api/chat/sessions/{id}` | 删除会话（连带消息） |
+| GET | `/api/chat/sessions/{id}/messages` | 会话消息（仅本人可读） |
+| POST | `/api/chat/{log_id}/feedback` | 回答评分 👍/👎，`value` 取 1 / -1 / 0 |
+| GET | `/api/chat/logs?limit=N` | 调用记录（学生只看自己，管理员 / 教师看全部） |
+
+## 接入真实大模型
+
+`backend/app/ai.py` 是唯一的模型调用出口，按「本机 Ollama → OpenAI 兼容接口 → 内置演示引擎」的顺序自动选择，
+配置全部走环境变量，改完重启即生效：
+
+| 变量 | 说明 |
+| --- | --- |
+| `PLATFORM_LLM_PROVIDER` | `auto`（默认）/ `ollama` / `openai` / `mock` |
+| `PLATFORM_OLLAMA_HOST` | 默认 `http://127.0.0.1:11434` |
+| `PLATFORM_OLLAMA_MODEL` | 默认 `qwen2.5:7b`，需先 `ollama pull` |
+| `PLATFORM_OPENAI_BASE` | 如 `https://dashscope.aliyuncs.com/compatible-mode/v1` |
+| `PLATFORM_OPENAI_KEY` | 在线接口密钥 |
+| `PLATFORM_OPENAI_MODEL` | 如 `qwen-plus` |
+
+没有任何后端可用时走**内置演示引擎**：它不编造答案，而是把「拼装消息 → 采样参数 → 解码 → 返回前端」
+的链路摊开给学生看，并在界面顶部明确标注「未接入真实模型」，避免课堂演示被误当成真实能力。
 
 ## 权限边界
 
@@ -106,7 +132,7 @@ uv run pytest
 | 页面 | 路径 | 说明 |
 | --- | --- | --- |
 | 登录 | `/login` | 账号密码登录，token 存本地，401 自动回登录页 |
-| 大模型应用 | `#/apps` | 模型体验入口占位（后续版本接入推理服务） |
+| 大模型应用 | `#/apps` | 对话体验（温度 / 长度滑杆、历史会话、👍👎 评分）、模型广场、调用记录 |
 | 大模型开发平台 | `#/dev` | 算力、存储与个人配额总览 |
 | 课堂平台 | `#/classroom` | 学历 / 课程方向筛选、关键字搜索、课程卡片与章节目录 |
 | 竞赛报名系统 | `#/competition` | 赛事卡片、报名建队、队员管理、资格校审、作品提交 |
