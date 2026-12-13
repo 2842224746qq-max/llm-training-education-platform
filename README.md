@@ -31,7 +31,7 @@ backend/app/
   ai.py              # 文本模型出口：百炼（OpenAI 兼容）/ Ollama / 演示引擎
   multimodal.py      # 视觉（qwen3-vl）与全模态（qwen3-omni）
   voice.py           # 讯飞录音文件转写（ASR 标准版）
-  tts.py             # 讯飞在线语音合成（TTS）+ 音色库
+  tts.py             # 语音合成：百炼 qwen3-tts-flash（默认）/ 讯飞在线合成 + 音色库
   storage.py         # 文件存储：阿里云 OSS，未配置时落本地
   routers/           # auth / users / system / resources / courses / competitions
                      # chat / files / voice / multimodal
@@ -118,7 +118,7 @@ uv run pytest
 | 模块 | 后端 | 说明 |
 | --- | --- | --- |
 | 文本模型 | 阿里云百炼（OpenAI 兼容） | 系统提示词 + 温度 + 生成长度 + 模型自选（清单来自网关），带 token 用量与耗时 |
-| 语音模型 | 讯飞 ASR（录音文件转写标准版）+ TTS（在线合成） | 上传音频→异步转写→取回文本；文本→mp3，音色库可选，支持自定义 vcn |
+| 语音模型 | ASR：讯飞录音文件转写（标准版）；TTS：百炼 `qwen3-tts-flash`（可切讯飞） | 上传音频→异步转写→取回文本；文本→wav，音色库可选，支持自定义音色名 |
 | 视觉模型 | 百炼 `qwen3-vl-plus` | 图片先落 OSS，再以 URL 交给模型 |
 | 全模态 | 百炼 `qwen3-omni-flash` | 图片 / 音频 / 视频 + 文本统一输入 |
 
@@ -151,17 +151,30 @@ cp backend/.env.example backend/.env     # 该文件已被 .gitignore 忽略
 | `PLATFORM_VISION_MODEL` / `PLATFORM_OMNI_MODEL` | 默认 `qwen3-vl-plus` / `qwen3-omni-flash` |
 | `PLATFORM_OSS_ENDPOINT` / `_BUCKET` / `_KEY_ID` / `_KEY_SECRET` | 四项齐备才启用 OSS |
 | `PLATFORM_OSS_SIGNED_TTL` | 签名 URL 有效期，默认 3600 秒 |
-| `PLATFORM_XFYUN_APP_ID` | 讯飞应用 ID，ASR 与 TTS 共用 |
-| `PLATFORM_XFYUN_SECRET_KEY` | ASR 签名用的 APISecret |
-| `PLATFORM_XFYUN_API_KEY` / `PLATFORM_XFYUN_API_SECRET` | TTS 签名用的 APIKey / APISecret |
-| `PLATFORM_XFYUN_LANGUAGE` | `cn` 或 `autodialect` |
+| `PLATFORM_XFYUN_APP_ID` / `PLATFORM_XFYUN_API_SECRET` | 讯飞 ASR（标准版只需要这两个） |
+| `PLATFORM_TTS_PROVIDER` | `auto`（默认：讯飞配齐用讯飞，否则百炼）/ `dashscope` / `xfyun` |
+| `PLATFORM_TTS_MODEL` | 百炼合成模型，默认 `qwen3-tts-flash` |
+| `PLATFORM_XFYUN_API_KEY` | 仅当讯飞也开通了 TTS 时才需要，与 APISecret 一起 |
 
 **缺配置时的行为**：不报 500。文本模型降级到内置演示引擎（把调用链路摊开给学生看，
 不编造答案）；语音返回 `status=unconfigured` 并说明缺哪个变量；文件退回本地存储。
 界面上每个模块都标着当前实际后端，`/api/chat/logs` 与 `/api/voice/tasks` 里能看到每次调用走的是谁。
 
-**音色库**：`tts.py` 内置 8 个常用发音人。在讯飞控制台「音色库」下载/授权更多音色后，
-把发音人编码（vcn）填进语音页的「自定义 vcn」即可，无需改代码。
+**音色库**：百炼内置 Cherry / Serena / Ethan / Chelsie / Dylan（北京话）/ Jada（吴语）/
+Sunny（四川话）/ Nofish 共 8 个音色；讯飞后端对应 8 个发音人编码。控制台里下载/授权了更多音色后，
+把音色名填进语音页的「自定义 vcn」即可，无需改代码。
+
+**讯飞标准版的两个坑**（实测记录，避免重复踩）：
+
+1. `POST /v2/api/upload` 的参数必须放在 **query string**，音频作为 **裸 body**（`Content-Type: application/octet-stream`）上传。
+   照文档用 multipart 提交会一直回 `100003 fileSize ... is not match actual size:0`。
+2. `POST /v2/api/getResult` 同样走 query string，放 JSON body 会回 `26610 appId illegal`；
+   业务数据在 `content` 字段（不是 `data`），文本在 `content.orderResult` 里的嵌套 JSON 中。
+3. 纯音乐/静音文件会返回 `orderInfo.failType=6`（音频中没有有效语音），这是正常失败，不是签名问题。
+
+**为什么 TTS 默认不是讯飞**：讯飞「录音文件转写（标准版）」只发 AppID + APISecret，
+够做 ASR，但语音合成要另外开通「在线语音合成」才有 APIKey。为了避免卡在没开通的功能上，
+TTS 默认复用百炼的 Key；讯飞三件套填齐后 `auto` 会自动优先用讯飞。
 
 ## 权限边界
 

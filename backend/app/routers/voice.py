@@ -159,7 +159,8 @@ def synthesize(payload: TtsIn, user: CurrentUser) -> TtsOut:
             storage="",
         )
 
-    stored = storage.put(f"tts-{speech.vcn}.mp3", speech.audio, "audio/mpeg")
+    mime = "audio/wav" if speech.format == "wav" else "audio/mpeg"
+    stored = storage.put(f"tts-{speech.vcn}.{speech.format}", speech.audio, mime)
     return TtsOut(
         status="ok",
         message="",

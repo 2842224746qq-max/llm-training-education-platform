@@ -23,23 +23,9 @@ import time
 import urllib.error
 import urllib.request
 from dataclasses import dataclass
-from pathlib import Path
 from typing import Any
 
-ENV_FILE = Path(__file__).resolve().parent.parent / ".env"
-
-
-def _load_env_file() -> None:
-    """读取 backend/.env（KEY=VALUE 每行一条），已存在的环境变量优先。"""
-    if not ENV_FILE.exists():
-        return
-    for raw in ENV_FILE.read_text(encoding="utf-8").splitlines():
-        line = raw.strip()
-        if not line or line.startswith("#") or "=" not in line:
-            continue
-        key, value = line.split("=", 1)
-        os.environ.setdefault(key.strip(), value.strip().strip('"').strip("'"))
-
+from .config import load_env as _load_env_file  # noqa: F401  .env 在 config 中加载
 
 _load_env_file()
 

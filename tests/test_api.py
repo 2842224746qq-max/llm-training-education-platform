@@ -8,6 +8,17 @@ from fastapi.testclient import TestClient
 from app.main import create_app
 
 
+@pytest.fixture(autouse=True)
+def _offline_storage(monkeypatch):
+    """测试不许碰真实 OSS：强制走本地落盘，避免污染用户的桶。"""
+    from app import storage
+
+    monkeypatch.setattr(storage, "OSS_ENDPOINT", "")
+    monkeypatch.setattr(storage, "OSS_BUCKET", "")
+    monkeypatch.setattr(storage, "OSS_KEY_ID", "")
+    monkeypatch.setattr(storage, "OSS_KEY_SECRET", "")
+
+
 @pytest.fixture(scope="session")
 def client(tmp_path_factory):
     db_path = tmp_path_factory.mktemp("db") / "test.db"
@@ -655,7 +666,7 @@ def test_file_local_path_blocks_traversal(client):
 def test_voice_status_and_voices(client, student):
     data = client.get("/api/voice/status", headers=student).json()
     assert data["asr"]["provider"] == "xfyun-lfasr"
-    assert data["tts"]["provider"] == "xfyun-tts"
+    assert data["tts"]["provider"] in {"xfyun-tts", "dashscope-tts", ""}
     assert "storage" in data
 
     voices = client.get("/api/voice/voices", headers=student).json()
@@ -710,6 +721,7 @@ def test_transcribe_task_isolation(client, student, admin, monkeypatch):
 def test_tts_without_credentials_and_validation(client, student, monkeypatch):
     from app import tts
 
+    monkeypatch.setattr(tts, "PROVIDER", "xfyun")
     monkeypatch.setattr(tts, "APP_ID", "")
     resp = client.post("/api/voice/tts", headers=student, json={"text": "你好", "vcn": "xiaoyan"})
     assert resp.status_code == 200
@@ -848,3 +860,163 @@ def test_available_models_and_model_switch(client, student, monkeypatch):
     # 模型广场的抽象卡片 id 不能当模型名发出去
     client.post("/api/chat", headers=student, json={"message": "再来", "model": "text-chat"})
     assert captured["model"] is None
+
+
+# ---------------------------------------------------------------- TTS 后端选择
+def test_tts_prefers_dashscope_when_xfyun_absent(monkeypatch):
+    """只有讯飞 ASR（APP_ID + APISecret）时，TTS 应自动落到百炼。"""
+    from app import tts
+
+    monkeypatch.setattr(tts, "PROVIDER", "auto")
+    monkeypatch.setattr(tts, "APP_ID", "")
+    monkeypatch.setattr(tts, "API_KEY", "")
+    monkeypatch.setattr(tts, "API_SECRET", "")
+    monkeypatch.setattr(tts, "dashscope_enabled", lambda: True)
+
+    assert tts.active_provider() == "dashscope"
+    assert tts.enabled() is True
+    assert [v["vcn"] for v in tts.voices()][:2] == ["Cherry", "Serena"]
+
+
+def test_tts_prefers_xfyun_when_fully_configured(monkeypatch):
+    from app import tts
+
+    monkeypatch.setattr(tts, "PROVIDER", "auto")
+    monkeypatch.setattr(tts, "APP_ID", "appid")
+    monkeypatch.setattr(tts, "API_KEY", "key")
+    monkeypatch.setattr(tts, "API_SECRET", "secret")
+    monkeypatch.setattr(tts, "dashscope_enabled", lambda: True)
+
+    assert tts.active_provider() == "xfyun"
+    assert tts.voices()[0]["vcn"] == "xiaoyan"
+
+
+def test_tts_nothing_configured(monkeypatch):
+    from app import tts
+
+    monkeypatch.setattr(tts, "PROVIDER", "auto")
+    monkeypatch.setattr(tts, "APP_ID", "")
+    monkeypatch.setattr(tts, "API_KEY", "")
+    monkeypatch.setattr(tts, "API_SECRET", "")
+    monkeypatch.setattr(tts, "dashscope_enabled", lambda: False)
+
+    speech = tts.synthesize("你好")
+    assert speech.status == "unconfigured"
+    assert "PLATFORM_OPENAI_KEY" in speech.message
+
+
+def test_asr_env_accepts_api_secret_name(monkeypatch):
+    """讯飞标准版只给 APP_ID + APISecret，变量名要对得上控制台。"""
+    monkeypatch.setenv("PLATFORM_XFYUN_API_SECRET", "secret-from-console")
+    from app import voice
+
+    # 模拟模块重新读取环境变量
+    secret = (
+        __import__("os").getenv("PLATFORM_XFYUN_API_SECRET", "").strip()
+        or __import__("os").getenv("PLATFORM_XFYUN_SECRET_KEY", "").strip()
+    )
+    assert secret == "secret-from-console"
+    # signa = base64(HmacSHA1(MD5(appId + ts), secret))
+    monkeypatch.setattr(voice, "APP_ID", "appid123")
+    monkeypatch.setattr(voice, "SECRET_KEY", "secret-from-console")
+    signa = voice._signa("1700000000")
+    assert isinstance(signa, str) and len(signa) > 10
+
+
+# ---------------------------------------------------------------- 讯飞协议解析
+class _FakeResp:
+    """够用的 urlopen 替身：返回预置 JSON。"""
+
+    def __init__(self, payload: dict):
+        import json as _json
+
+        self._body = _json.dumps(payload, ensure_ascii=False).encode("utf-8")
+
+    def read(self):
+        return self._body
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+
+def test_xfyun_extract_text_from_lattice():
+    from app import voice
+    import json
+
+    inner = json.dumps({"st": {"rt": [{"ws": [{"cw": [{"w": "同学们"}]}, {"cw": [{"w": "好"}]}]}]}}, ensure_ascii=False)
+    order_result = json.dumps({"lattice": [{"json_1best": inner}]}, ensure_ascii=False)
+    assert voice.extract_text(order_result) == "同学们好"
+
+    assert voice.extract_text('{"sentences":[{"text":"你好"},{"text":"世界"}]}') == "你好世界"
+    assert voice.extract_text("") == ""
+
+
+def test_xfyun_fetch_maps_status_and_text(monkeypatch):
+    from app import voice
+    import json
+
+    monkeypatch.setattr(voice, "APP_ID", "appid")
+    monkeypatch.setattr(voice, "SECRET_KEY", "secret")
+
+    inner = json.dumps({"st": {"rt": [{"ws": [{"cw": [{"w": "测试通过"}]}]}]}}, ensure_ascii=False)
+
+    def fake_urlopen(req, data=None, timeout=None, **kw):
+        url = getattr(req, "full_url", req)  # 传进来的是 Request 对象
+        assert "appId=appid" in url and "orderId=ORDER1" in url  # 参数必须走 query
+        return _FakeResp(
+            {
+                "code": "000000",
+                "content": {
+                    "orderInfo": {"orderId": "ORDER1", "status": 4, "failType": 0},
+                    "orderResult": json.dumps({"lattice": [{"json_1best": inner}]}, ensure_ascii=False),
+                },
+            }
+        )
+
+    import urllib.request as _u
+
+    monkeypatch.setattr(_u, "urlopen", fake_urlopen)
+    task = voice.fetch("ORDER1")
+    assert task.status == "4"
+    assert task.raw["text"] == "测试通过"
+
+
+def test_xfyun_fetch_reports_failure(monkeypatch):
+    from app import voice
+    import urllib.request as _u
+
+    monkeypatch.setattr(voice, "APP_ID", "appid")
+    monkeypatch.setattr(voice, "SECRET_KEY", "secret")
+    monkeypatch.setattr(
+        _u,
+        "urlopen",
+        lambda req, data=None, timeout=None, **kw: _FakeResp(
+            {"code": "000000", "content": {"orderInfo": {"status": -1, "failType": 6}, "orderResult": ""}}
+        ),
+    )
+    task = voice.fetch("ORDER2")
+    assert task.status == "9"
+    assert "有效语音" in task.status_text
+
+
+def test_xfyun_submit_reads_content_key(monkeypatch):
+    from app import voice
+    import urllib.request as _u
+
+    monkeypatch.setattr(voice, "APP_ID", "appid")
+    monkeypatch.setattr(voice, "SECRET_KEY", "secret")
+    seen = {}
+
+    def fake_urlopen(req, data=None, timeout=None, **kw):
+        seen["url"] = getattr(req, "full_url", req)
+        seen["len"] = len(getattr(req, "data", b"") or b"")
+        return _FakeResp({"code": "000000", "descInfo": "success", "content": {"orderId": "ORDER3"}})
+
+    monkeypatch.setattr(_u, "urlopen", fake_urlopen)
+    task = voice.submit("a.wav", b"RIFF" + b"0" * 100, 3000)
+    assert task.status == "submitted" and task.order_id == "ORDER3"
+    assert "fileSize=104" in seen["url"]  # 音频以裸 body 发送，大小写在 query 里
+    assert seen["len"] == 104

@@ -23,7 +23,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from .config import DATA_DIR
+from .config import DATA_DIR, load_env
+
+load_env()
 
 OSS_ENDPOINT = os.getenv("PLATFORM_OSS_ENDPOINT", "").strip()
 OSS_BUCKET = os.getenv("PLATFORM_OSS_BUCKET", "").strip()
@@ -81,7 +83,8 @@ def put(filename: str, data: bytes, content_type: str = "application/octet-strea
             bucket = _bucket()
             bucket.put_object(key, data, headers={"Content-Type": content_type})
             # 私有桶用签名地址；公开桶签名地址同样可用，所以统一走签名
-            url = bucket.sign_url("GET", key, OSS_SIGNED_TTL)
+            # slash_safe=True：对象名里的 / 不能编码成 %2F，否则 OSS 按字面量找 key 会 404
+            url = bucket.sign_url("GET", key, OSS_SIGNED_TTL, slash_safe=True)
             return StoredFile(key=key, url=url, size=len(data), storage="oss")
         except Exception as exc:  # 上传失败不应让业务请求 500，退回本地并保留原因
             local = _put_local(key, data)
@@ -103,7 +106,7 @@ def url_for(key: str) -> str:
         return ""
     if oss_enabled():
         try:
-            return _bucket().sign_url("GET", key, OSS_SIGNED_TTL)
+            return _bucket().sign_url("GET", key, OSS_SIGNED_TTL, slash_safe=True)
         except Exception:
             return ""
     return f"/api/files/local/{key}"

@@ -353,6 +353,13 @@
   }
 
   /* ------------------------------------------------ 语音 */
+  function ttsLabel(tts) {
+    if (!tts.configured) return "未配置语音合成";
+    if (tts.provider === "dashscope-tts") return `百炼 · ${tts.model || "qwen3-tts-flash"}`;
+    if (tts.provider === "xfyun-tts") return "讯飞 · 在线合成";
+    return tts.provider || "语音合成";
+  }
+
   function renderSpeech(root) {
     const asr = state.voiceAssr || {};
     const task = state.asrTask;
@@ -411,7 +418,7 @@
             <span class="icon">${I.cloud}</span>
             <h3>语音合成 TTS</h3>
             <span class="status-tag ${(state.voiceTts || {}).configured ? "" : "warn"}">
-              ${(state.voiceTts || {}).configured ? "讯飞 · 在线合成" : "未配置 TTS 密钥"}
+              ${ttsLabel(state.voiceTts || {})}
             </span>
           </div>
           <div class="card-body">
