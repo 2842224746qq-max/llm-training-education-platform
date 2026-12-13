@@ -405,3 +405,51 @@ def test_index_served(client):
 
 def test_api_docs_available(client):
     assert client.get("/api/health").json()["status"] == "ok"
+
+
+# ---------------------------------------------------------------- 账号选择（组队邀请用）
+def test_user_options_visible_to_students(client, student):
+    resp = client.get("/api/users/options?role=student", headers=student)
+    assert resp.status_code == 200
+    items = resp.json()["items"]
+    assert items
+    assert set(items[0]) == {"id", "username", "name", "school"}
+
+    searched = client.get("/api/users/options?role=student&q=student02", headers=student).json()
+    assert all("student02" in u["username"] for u in searched["items"])
+
+    assert client.get("/api/users/options").status_code == 401
+
+
+def test_admin_sees_all_allocations(client, admin, student):
+    resp = client.get("/api/resources/allocations", headers=admin)
+    assert resp.status_code == 200
+    assert resp.json()["total"] >= 1
+    first = resp.json()["items"][0]
+    assert {"resource_name", "user_name", "amount_text"} <= set(first)
+    assert first["amount_text"].endswith(first["unit"])
+
+    assert client.get("/api/resources/allocations", headers=student).status_code == 403
+
+
+def test_duplicate_registration_rejected(client, student):
+    comp = next(
+        c
+        for c in client.get("/api/competitions", headers=student).json()["items"]
+        if c["my_team_id"]
+    )
+    resp = client.post(
+        f"/api/competitions/{comp['id']}/teams",
+        headers=student,
+        json={"name": "第二支队伍", "school": "示例本科"},
+    )
+    assert resp.status_code == 400
+    assert "已报名" in resp.json()["detail"]
+
+
+def test_competition_list_marks_my_team(client, student):
+    anonymous = client.get("/api/competitions").json()["items"]
+    assert all(item["my_team_id"] is None for item in anonymous)
+
+    mine = client.get("/api/competitions", headers=student).json()["items"]
+    assert any(item["my_team_id"] for item in mine)

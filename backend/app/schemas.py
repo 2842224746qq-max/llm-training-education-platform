@@ -139,6 +139,7 @@ class CompetitionOut(BaseModel):
     contest_end: datetime
     tracks: list[str]
     team_count: int = 0
+    my_team_id: int | None = None
 
 
 class TeamMemberOut(BaseModel):

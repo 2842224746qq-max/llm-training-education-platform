@@ -90,6 +90,37 @@ def user_resources(db: DB, user: CurrentUser, user_id: int | None = None) -> All
     return AllocationList(total=len(items), items=items)
 
 
+@router.get("/allocations", response_model=AllocationList)
+def all_allocations(db: DB, _: AdminOnly) -> AllocationList:
+    """管理员查看全部资源分配记录（用户资源页签）。"""
+    rows = db.execute(
+        select(Allocation, Resource, User)
+        .join(Resource, Resource.id == Allocation.resource_id)
+        .join(User, User.id == Allocation.user_id)
+        .order_by(Allocation.id.desc())
+    ).all()
+
+    def amount_text(amount: float, unit: str) -> str:
+        return f"{int(amount)} {unit}" if float(amount).is_integer() else f"{amount:.2f} {unit}"
+
+    items = [
+        AllocationOut(
+            id=alloc.id,
+            resource_id=res.id,
+            resource_name=res.name,
+            resource_type=res.type,
+            user_id=owner.id,
+            user_name=owner.name,
+            amount=alloc.amount,
+            unit=res.unit,
+            amount_text=amount_text(alloc.amount, res.unit),
+            created_at=alloc.created_at,
+        )
+        for alloc, res, owner in rows
+    ]
+    return AllocationList(total=len(items), items=items)
+
+
 @router.post("/assign", response_model=AllocationOut, status_code=201)
 def assign(payload: AllocationCreate, db: DB, admin: AdminOnly) -> AllocationOut:
     resource = db.get(Resource, payload.resource_id)

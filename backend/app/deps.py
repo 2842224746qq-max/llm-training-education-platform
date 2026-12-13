@@ -53,6 +53,23 @@ def get_current_user(request: Request, db: DB) -> User:
 CurrentUser = Annotated[User, Depends(get_current_user)]
 
 
+def optional_user(request: Request, db: DB) -> User | None:
+    """公开接口的可选登录态：带有效 token 时返回用户，否则返回 None。"""
+    token = _extract_token(request)
+    if not token:
+        return None
+    payload = decode_token(token)
+    if payload is None:
+        return None
+    user = db.get(User, int(payload["sub"]))
+    if user is None or user.status != "active":
+        return None
+    return user
+
+
+OptionalUser = Annotated[User | None, Depends(optional_user)]
+
+
 def require_roles(*roles: str):
     def checker(user: CurrentUser) -> User:
         if user.role not in roles:

@@ -10,7 +10,7 @@ from fastapi import APIRouter, HTTPException
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 
-from ..deps import CurrentUser, DB
+from ..deps import CurrentUser, DB, OptionalUser
 from ..models import Competition, Submission, Team, TeamMember, User, now
 from ..schemas import (
     CompetitionOut,
@@ -71,10 +71,18 @@ def _team_out(db: DB, team: Team) -> TeamOut:
     )
 
 
-def _competition_out(db: DB, comp: Competition) -> CompetitionOut:
+def _competition_out(db: DB, comp: Competition, user: User | None = None) -> CompetitionOut:
     team_count = db.scalar(
         select(func.count()).select_from(Team).where(Team.competition_id == comp.id)
     ) or 0
+    my_team_id = None
+    if user is not None and user.role == "student":
+        my_team_id = db.scalar(
+            select(TeamMember.team_id)
+            .join(Team, Team.id == TeamMember.team_id)
+            .where(Team.competition_id == comp.id, TeamMember.user_id == user.id)
+            .order_by(TeamMember.id)
+        )
     return CompetitionOut(
         id=comp.id,
         title=comp.title,
@@ -90,13 +98,14 @@ def _competition_out(db: DB, comp: Competition) -> CompetitionOut:
         contest_end=comp.contest_end,
         tracks=comp.tracks,
         team_count=team_count,
+        my_team_id=my_team_id,
     )
 
 
 @router.get("", response_model=dict)
-def list_competitions(db: DB) -> dict:
+def list_competitions(db: DB, user: OptionalUser) -> dict:
     rows = db.scalars(select(Competition).order_by(Competition.id)).all()
-    items = [_competition_out(db, c) for c in rows]
+    items = [_competition_out(db, c, user) for c in rows]
     return {"total": len(items), "items": [i.model_dump(mode="json") for i in items]}
 
 
@@ -156,6 +165,14 @@ def create_team(
     )
     if existing:
         raise HTTPException(status_code=409, detail="该赛事下队伍名称已存在")
+
+    registered = db.scalar(
+        select(TeamMember)
+        .join(Team, Team.id == TeamMember.team_id)
+        .where(Team.competition_id == competition_id, TeamMember.user_id == user.id)
+    )
+    if registered:
+        raise HTTPException(status_code=400, detail="你已报名该赛事，如需调整请联系队长或管理员")
 
     team = Team(
         competition_id=competition_id,

@@ -27,6 +27,15 @@ def create_app(db_url: str | None = None, seed: bool = True) -> FastAPI:
         with session_factory() as db:
             seed_all(db)
 
+    @app.middleware("http")
+    async def no_cache_for_frontend(request, call_next):
+        """开发与内网部署时避免前端资源被浏览器长期缓存。"""
+        response = await call_next(request)
+        path = request.url.path
+        if path.startswith("/static") or path in ("/", "/login"):
+            response.headers["Cache-Control"] = "no-cache, must-revalidate"
+        return response
+
     app.include_router(auth.router)
     app.include_router(users.router)
     app.include_router(system.router)

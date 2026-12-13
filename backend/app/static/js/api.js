@@ -57,6 +57,7 @@ const api = {
 
   /* 用户管理 */
   listUsers: (params = {}) => request(`/api/users?${new URLSearchParams(params)}`),
+  userOptions: (params = {}) => request(`/api/users/options?${new URLSearchParams(params)}`),
   createUser: (body) => request("/api/users", { method: "POST", body }),
   updateUser: (id, body) => request(`/api/users/${id}`, { method: "PATCH", body }),
   deleteUser: (id) => request(`/api/users/${id}`, { method: "DELETE" }),
@@ -71,6 +72,7 @@ const api = {
   userResources: (userId) =>
     request(`/api/resources/user${userId ? `?user_id=${userId}` : ""}`),
   assignResource: (body) => request("/api/resources/assign", { method: "POST", body }),
+  allocations: () => request("/api/resources/allocations"),
 
   /* 课程平台 */
   courses: (params = {}) => request(`/api/courses?${new URLSearchParams(params)}`, { auth: false }),
@@ -78,7 +80,7 @@ const api = {
   course: (id) => request(`/api/courses/${id}`, { auth: false }),
 
   /* 竞赛平台 */
-  competitions: () => request("/api/competitions", { auth: false }),
+  competitions: () => request("/api/competitions"),
   competitionStats: () => request("/api/competitions/stats"),
   teams: (competitionId) => request(`/api/competitions/${competitionId}/teams`),
   createTeam: (competitionId, body) =>
@@ -127,7 +129,7 @@ function formatDate(value, withTime = true) {
   return withTime ? `${day} ${pad(date.getHours())}:${pad(date.getMinutes())}` : day;
 }
 
-function openModal(title, bodyHtml, { okText = "确定", onOk, width } = {}) {
+function openModal(title, bodyHtml, { okText = "确定", onOk, width, hideCancel = false } = {}) {
   const mask = document.createElement("div");
   mask.className = "modal-mask";
   mask.innerHTML = `
@@ -135,14 +137,15 @@ function openModal(title, bodyHtml, { okText = "确定", onOk, width } = {}) {
       <div class="modal-head">${escapeHtml(title)}</div>
       <div class="modal-body">${bodyHtml}</div>
       <div class="modal-foot">
-        <button class="btn" data-close>取消</button>
+        ${hideCancel ? "" : '<button class="btn" data-close>取消</button>'}
         <button class="btn btn-primary" data-ok>${escapeHtml(okText)}</button>
       </div>
     </div>`;
   document.body.appendChild(mask);
 
   const close = () => mask.remove();
-  mask.querySelector("[data-close]").onclick = close;
+  const cancelBtn = mask.querySelector("[data-close]");
+  if (cancelBtn) cancelBtn.onclick = close;
   mask.addEventListener("click", (event) => {
     if (event.target === mask) close();
   });

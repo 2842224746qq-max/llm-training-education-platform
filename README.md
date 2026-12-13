@@ -64,6 +64,7 @@ uv run pytest
 | GET | `/api/auth/me` | 当前用户 |
 | POST | `/api/auth/logout` | 退出 |
 | GET | `/api/users` | 用户列表（按角色 / 关键字 / 状态筛选，管理员） |
+| GET | `/api/users/options` | 账号选择项（组队邀请、资源分配用，仅返回最小字段） |
 | POST | `/api/users` | 新增教师 / 学生账号 |
 | PATCH | `/api/users/{id}` | 修改资料、启停、重置口令 |
 | DELETE | `/api/users/{id}` | 删除账号（禁止删除自己与最后一个管理员） |
@@ -71,11 +72,12 @@ uv run pytest
 | GET | `/api/system/history?points=N` | CPU / GPU 使用率曲线 |
 | GET | `/api/resources` | 系统所有资源 |
 | GET | `/api/resources/available` | 可用资源 |
-| GET | `/api/resources/user` | 本人（管理员可查他人）已分配资源 |
+| GET | `/api/resources/user` | 本人（管理员可传 `user_id` 查他人）已分配资源 |
+| GET | `/api/resources/allocations` | 全部资源分配记录（管理员，用户资源页签） |
 | POST | `/api/resources/assign` | 分配算力（管理员） |
 | GET | `/api/courses?level=&category=&q=` | 课程列表与筛选 |
 | GET | `/api/courses/{id}` | 课程详情与章节 |
-| GET | `/api/competitions` | 赛事列表 |
+| GET | `/api/competitions` | 赛事列表（学生登录时返回自己已报名的 `my_team_id`） |
 | GET | `/api/competitions/{id}/teams` | 队伍列表（按角色过滤可见范围） |
 | POST | `/api/competitions/{id}/teams` | 报名建队（待校审） |
 | POST | `/api/teams/{id}/review` | 队伍资格审核（管理员） |
@@ -97,4 +99,18 @@ uv run pytest
 | 分支 | 内容 |
 | --- | --- |
 | `main` | 后端接口 + 简易前端（登录、导航、接口直连的列表页） |
-| `feature/user-competition-course` | 完整界面：用户管理系统、竞赛平台、课堂平台（筛选、图表、审核、组队） |
+| `feature/user-competition-course` | 完整界面：用户管理系统（增删改查 / 分页 / 筛选）、竞赛平台（报名、组队、校审、提交）、课堂平台（学历 / 方向筛选、搜索、课程详情）、系统健康监控（CPU / GPU 曲线、仪表盘、存储） |
+
+## 界面结构
+
+| 页面 | 路径 | 说明 |
+| --- | --- | --- |
+| 登录 | `/login` | 账号密码登录，token 存本地，401 自动回登录页 |
+| 大模型应用 | `#/apps` | 模型体验入口占位（后续版本接入推理服务） |
+| 大模型开发平台 | `#/dev` | 算力、存储与个人配额总览 |
+| 课堂平台 | `#/classroom` | 学历 / 课程方向筛选、关键字搜索、课程卡片与章节目录 |
+| 竞赛报名系统 | `#/competition` | 赛事卡片、报名建队、队员管理、资格校审、作品提交 |
+| 管理系统 | `#/admin` | 入口页（系统健康监控 / 用户管理 / 资源分配） |
+| 系统健康监控 | `#/admin/health` | CPU / GPU 折线图（3 秒轮询）、仪表盘指标、存储使用率 |
+| 用户管理 | `#/admin/users` | 账号列表、角色筛选、搜索、分页、新增 / 查看 / 编辑 / 删除 |
+| 资源分配 | `#/admin/resources` | 系统所有资源 / 可用资源 / 用户资源三个页签，分配算力 |

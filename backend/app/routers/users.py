@@ -6,7 +6,7 @@ from fastapi import APIRouter, HTTPException, Query, Response
 from sqlalchemy import delete as sa_delete
 from sqlalchemy import func, or_, select
 
-from ..deps import AdminOnly, DB
+from ..deps import AdminOnly, CurrentUser, DB
 from ..models import Allocation, TeamMember, User
 from ..schemas import UserCreate, UserList, UserOut, UserUpdate
 from ..security import hash_password
@@ -38,6 +38,29 @@ def list_users(
         stmt.order_by(User.id).offset((page - 1) * size).limit(size)
     ).all()
     return UserList(total=total, items=[UserOut.model_validate(u) for u in rows])
+
+
+@router.get("/options")
+def user_options(
+    db: DB,
+    _: CurrentUser,
+    role: str = "student",
+    q: str | None = None,
+) -> dict:
+    """供队长邀请队员、管理员分配资源时选择账号，只返回最小字段。"""
+    stmt = select(User).where(User.status == "active")
+    if role:
+        stmt = stmt.where(User.role == role)
+    if q and q.strip():
+        kw = f"%{q.strip()}%"
+        stmt = stmt.where(or_(User.username.like(kw), User.name.like(kw)))
+    rows = db.scalars(stmt.order_by(User.id).limit(100)).all()
+    return {
+        "items": [
+            {"id": u.id, "username": u.username, "name": u.name, "school": u.school}
+            for u in rows
+        ]
+    }
 
 
 @router.get("/{user_id}", response_model=UserOut)
