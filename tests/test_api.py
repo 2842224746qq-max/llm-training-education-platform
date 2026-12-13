@@ -460,7 +460,7 @@ def test_chat_models_expose_backend_status(client, student):
     resp = client.get("/api/chat/models", headers=student)
     assert resp.status_code == 200
     data = resp.json()
-    assert data["backend_provider"] in {"ollama", "openai", "mock"}
+    assert data["backend_provider"] in {"ollama", "openai", "dashscope", "mock"}
     assert data["backend_model"]
     assert len(data["items"]) >= 4
     first = data["items"][0]
@@ -610,3 +610,241 @@ def test_model_backend_reports_dashscope_when_key_present(client, monkeypatch):
     listing = client.get("/api/chat/models", headers=auth(client, "student", "student123")).json()
     assert listing["backend_provider"] == "dashscope"
     assert listing["backend_model"] == "qwen-turbo"
+
+
+# ---------------------------------------------------------------- 文件存储 / OSS
+def test_file_upload_and_local_serve(client, student):
+    png = bytes.fromhex(
+        "89504e470d0a1a0a0000000d4948445200000040000000400806000000"
+        "aa6979e50000000049454e44ae426082"
+    )
+    resp = client.post(
+        "/api/files/upload", headers=student, files={"file": ("demo.png", png, "image/png")}
+    )
+    assert resp.status_code == 200, resp.text
+    data = resp.json()
+    assert data["size"] == len(png)
+    assert data["key"].startswith("uploads/") and data["key"].endswith(".png")
+    assert data["storage"] in {"local", "oss"} or data["storage"].startswith("local")
+
+    if data["storage"] == "local":
+        got = client.get(data["url"])
+        assert got.status_code == 200 and got.content == png
+
+    assert client.get("/api/files/status", headers=student).json()["storage"] in {"local", "oss"}
+
+
+def test_file_upload_rejects_bad_input(client, student):
+    resp = client.post(
+        "/api/files/upload", headers=student, files={"file": ("a.exe", b"MZ", "application/octet-stream")}
+    )
+    assert resp.status_code == 422
+
+    empty = client.post("/api/files/upload", headers=student, files={"file": ("a.png", b"", "image/png")})
+    assert empty.status_code == 422
+
+    assert client.post("/api/files/upload", files={"file": ("a.png", b"x", "image/png")}).status_code == 401
+
+
+def test_file_local_path_blocks_traversal(client):
+    assert client.get("/api/files/local/../.env").status_code in (400, 404)
+    assert client.get("/api/files/local/nope/missing.png").status_code == 404
+
+
+# ---------------------------------------------------------------- 语音：ASR / TTS
+def test_voice_status_and_voices(client, student):
+    data = client.get("/api/voice/status", headers=student).json()
+    assert data["asr"]["provider"] == "xfyun-lfasr"
+    assert data["tts"]["provider"] == "xfyun-tts"
+    assert "storage" in data
+
+    voices = client.get("/api/voice/voices", headers=student).json()
+    assert len(voices["items"]) >= 5
+    first = voices["items"][0]
+    assert {"vcn", "name", "style", "scene"} <= set(first)
+
+
+def test_transcribe_without_credentials_is_graceful(client, student, monkeypatch):
+    from app import voice
+
+    monkeypatch.setattr(voice, "APP_ID", "")
+    monkeypatch.setattr(voice, "SECRET_KEY", "")
+    assert voice.enabled() is False
+
+    task = client.post(
+        "/api/voice/transcribe",
+        headers=student,
+        files={"file": ("a.mp3", b"ID3fake-audio", "audio/mpeg")},
+        params={"duration_ms": 3000},
+    )
+    assert task.status_code == 200, task.text
+    body = task.json()
+    assert body["status"] == "unconfigured"
+    assert body["duration_ms"] == 3000
+    assert body["file_url"]
+
+    # 未配置时轮询不会报错，也不会去打扰讯飞
+    again = client.get(f"/api/voice/tasks/{body['id']}", headers=student)
+    assert again.status_code == 200 and again.json()["status"] == "unconfigured"
+
+    assert client.get("/api/voice/tasks", headers=student).json()["total"] >= 1
+
+
+def test_transcribe_task_isolation(client, student, admin, monkeypatch):
+    from app import voice
+
+    monkeypatch.setattr(voice, "APP_ID", "")
+    monkeypatch.setattr(voice, "SECRET_KEY", "")
+    created = client.post(
+        "/api/voice/transcribe",
+        headers=student,
+        files={"file": ("b.wav", b"RIFFxxxx", "audio/wav")},
+    ).json()
+    # 管理员可以查（教学核查需要），其他学生不行
+    assert client.get(f"/api/voice/tasks/{created['id']}", headers=admin).status_code == 200
+
+    other = auth(client, "student02", "student123")
+    assert client.get(f"/api/voice/tasks/{created['id']}", headers=other).status_code == 404
+
+
+def test_tts_without_credentials_and_validation(client, student, monkeypatch):
+    from app import tts
+
+    monkeypatch.setattr(tts, "APP_ID", "")
+    resp = client.post("/api/voice/tts", headers=student, json={"text": "你好", "vcn": "xiaoyan"})
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["status"] == "unconfigured" and body["url"] == ""
+
+    assert client.post("/api/voice/tts", headers=student, json={"text": "  "}).status_code == 422
+    assert (
+        client.post("/api/voice/tts", headers=student, json={"text": "x" * 2001}).status_code == 422
+    )
+    assert (
+        client.post("/api/voice/tts", headers=student, json={"text": "hi", "speed": 200}).status_code
+        == 422
+    )
+
+
+def test_tts_success_is_stored(monkeypatch, client, student):
+    """用假的合成结果验证「合成 → 落存储 → 返回可播放地址」这条链路。"""
+    from app import tts
+
+    monkeypatch.setattr(
+        tts,
+        "synthesize",
+        lambda text, vcn="xiaoyan", speed=50, volume=50, pitch=50: tts.Speech(
+            audio=b"ID3fake-mp3-bytes", vcn=vcn
+        ),
+    )
+    resp = client.post("/api/voice/tts", headers=student, json={"text": "课堂演示", "vcn": "xiaoyan"})
+    body = resp.json()
+    assert body["status"] == "ok"
+    assert body["size"] == len(b"ID3fake-mp3-bytes")
+    assert body["url"]
+
+
+# ---------------------------------------------------------------- 视觉 / 全模态
+def test_multimodal_requires_file_or_url(client, student, monkeypatch):
+    from app import multimodal
+
+    monkeypatch.setattr(multimodal, "configured", lambda: True)
+    assert (
+        client.post("/api/multimodal/vision", headers=student, json={"prompt": "描述"}).status_code
+        == 422
+    )
+    assert (
+        client.post("/api/multimodal/omni", headers=student, json={"prompt": "描述"}).status_code
+        == 422
+    )
+    missing = client.post(
+        "/api/multimodal/vision", headers=student, json={"prompt": "x", "file_key": "uploads/no.png"}
+    )
+    assert missing.status_code == 404
+
+
+def test_multimodal_calls_count_as_dashscope(client, student, monkeypatch):
+    """用假的网关响应验证请求组装与解析，不打真实网络。"""
+    from app import multimodal
+
+    monkeypatch.setattr(multimodal, "_key", lambda: "sk-test")
+    monkeypatch.setattr(multimodal, "_base", lambda: "https://example.invalid/compatible-mode/v1")
+
+    seen = {}
+
+    def fake_post(model, content, extra=None):
+        seen["model"] = model
+        seen["content"] = content
+        return multimodal.MediaReply("这是一张红色方块", model, "dashscope", 12)
+
+    monkeypatch.setattr(multimodal, "_post", fake_post)
+
+    png = bytes.fromhex(
+        "89504e470d0a1a0a0000000d4948445200000040000000400806000000aa6979e50000000049454e44ae426082"
+    )
+    upload = client.post(
+        "/api/files/upload", headers=student, files={"file": ("v.png", png, "image/png")}
+    ).json()
+
+    resp = client.post(
+        "/api/multimodal/vision",
+        headers=student,
+        json={"prompt": "什么颜色", "file_key": upload["key"]},
+    )
+    body = resp.json()
+    assert body["provider"] == "dashscope"
+    assert body["reply"] == "这是一张红色方块"
+    assert seen["model"] == multimodal.VISION_MODEL
+    # 图片以 image_url 形式进入消息
+    assert seen["content"][0]["type"] == "image_url"
+
+    omni = client.post(
+        "/api/multimodal/omni",
+        headers=student,
+        json={"prompt": "听一下", "file_key": upload["key"], "media_kind": "audio"},
+    ).json()
+    assert seen["model"] == multimodal.OMNI_MODEL
+    assert seen["content"][0]["type"] == "input_audio"
+    assert omni["provider"] == "dashscope"
+
+
+def test_multimodal_unconfigured_is_explicit(client, student, monkeypatch):
+    from app import multimodal
+
+    monkeypatch.setattr(multimodal, "_key", lambda: "")
+    reply = multimodal.describe_image("描述", "https://example.invalid/a.png")
+    assert reply.provider == "unconfigured"
+    assert "PLATFORM_OPENAI_KEY" in reply.message
+
+
+# ---------------------------------------------------------------- 模型自选
+def test_available_models_and_model_switch(client, student, monkeypatch):
+    from app import ai
+
+    monkeypatch.setattr(ai, "list_models", lambda refresh=False: ["qwen-plus", "qwen-max"])
+    listing = client.get("/api/chat/models/available", headers=student).json()
+    assert listing["items"] == ["qwen-plus", "qwen-max"]
+    assert listing["default"] == ai.OPENAI_MODEL
+    assert client.get("/api/chat/models/available").status_code == 401
+
+    captured = {}
+
+    def fake_chat(messages, temperature=0.7, max_tokens=1024, model=None):
+        captured["model"] = model
+        captured["system"] = messages[0]["content"]
+        return ai.ChatResult("好的", "dashscope", model or "x", 5, 1, 1)
+
+    monkeypatch.setattr(ai, "chat", fake_chat)
+
+    resp = client.post(
+        "/api/chat",
+        headers=student,
+        json={"message": "你好", "model": "qwen-max", "system": "你是数学老师"},
+    )
+    assert resp.status_code == 200
+    assert captured["model"] == "qwen-max"  # 真的把选中的模型传下去了
+    assert captured["system"] == "你是数学老师"
+
+    # 模型广场的抽象卡片 id 不能当模型名发出去
+    client.post("/api/chat", headers=student, json={"message": "再来", "model": "text-chat"})
+    assert captured["model"] is None

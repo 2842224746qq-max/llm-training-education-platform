@@ -13,6 +13,8 @@
 | 运行时 / 依赖 | [uv](https://docs.astral.sh/uv/) + Python 3.11+ |
 | 后端 | FastAPI、SQLAlchemy 2.0、SQLite、PyJWT |
 | 前端 | 原生 HTML / CSS / JavaScript（无构建步骤），SVG 手绘图表 |
+| 存储 | 阿里云 OSS（oss2），未配置时落本地 |
+| 语音 | 讯飞录音文件转写（标准版）+ 在线语音合成（流式版，WebSocket） |
 | 测试 | pytest + httpx（FastAPI TestClient） |
 
 ## 目录结构
@@ -26,8 +28,13 @@ backend/app/
   deps.py            # 依赖注入：当前用户、角色校验
   monitoring.py      # CPU / GPU / 存储采集
   seed.py            # 初始账号、课程、赛事、资源
-  ai.py              # 模型调用出口：Ollama / OpenAI 兼容接口 / 演示引擎
-  routers/           # auth / users / system / resources / courses / competitions / chat
+  ai.py              # 文本模型出口：百炼（OpenAI 兼容）/ Ollama / 演示引擎
+  multimodal.py      # 视觉（qwen3-vl）与全模态（qwen3-omni）
+  voice.py           # 讯飞录音文件转写（ASR 标准版）
+  tts.py             # 讯飞在线语音合成（TTS）+ 音色库
+  storage.py         # 文件存储：阿里云 OSS，未配置时落本地
+  routers/           # auth / users / system / resources / courses / competitions
+                     # chat / files / voice / multimodal
   static/            # 单页前端（index.html、login.html、css、js）
 tests/test_api.py    # 接口测试
 ```
@@ -93,34 +100,68 @@ uv run pytest
 | GET | `/api/chat/sessions/{id}/messages` | 会话消息（仅本人可读） |
 | POST | `/api/chat/{log_id}/feedback` | 回答评分 👍/👎，`value` 取 1 / -1 / 0 |
 | GET | `/api/chat/logs?limit=N` | 调用记录（学生只看自己，管理员 / 教师看全部） |
+| GET | `/api/chat/models/available` | 网关实际可用的模型清单（供「模型自选」，缓存 5 分钟） |
+| GET | `/api/files/status` | 当前存储后端（oss / local） |
+| POST | `/api/files/upload` | 上传文件（≤100 MB），返回 `key` 与访问地址 |
+| GET | `/api/voice/status` | ASR / TTS / 存储三方的配置状态 |
+| GET | `/api/voice/voices` | 音色库（发音人编码、名称、风格） |
+| POST | `/api/voice/transcribe` | 上传音频并提交讯飞转写任务（异步） |
+| GET | `/api/voice/tasks/{id}` | 查转写任务，未完成时顺带轮询一次讯飞 |
+| GET | `/api/voice/tasks?limit=N` | 转写记录（学生只看自己） |
+| POST | `/api/voice/tts` | 文本转语音，结果落 OSS / 本地并返回播放地址 |
+| GET | `/api/multimodal/status` | 视觉 / 全模态的模型与配置状态 |
+| POST | `/api/multimodal/vision` | 图片理解（`file_key` 或 `media_url`） |
+| POST | `/api/multimodal/omni` | 全模态：图片 / 音频 / 视频 + 文本 |
 
-## 接入真实大模型（阿里云百炼免费额度）
+## 模型体验的四个模块
 
-`backend/app/ai.py` 是唯一的模型调用出口，默认顺序为 **阿里云百炼（DashScope）→ 本机 Ollama → 内置演示引擎**。
-百炼提供 OpenAI 兼容接口，新账号按模型发放免费 token 额度，课堂演示完全够用。
+| 模块 | 后端 | 说明 |
+| --- | --- | --- |
+| 文本模型 | 阿里云百炼（OpenAI 兼容） | 系统提示词 + 温度 + 生成长度 + 模型自选（清单来自网关），带 token 用量与耗时 |
+| 语音模型 | 讯飞 ASR（录音文件转写标准版）+ TTS（在线合成） | 上传音频→异步转写→取回文本；文本→mp3，音色库可选，支持自定义 vcn |
+| 视觉模型 | 百炼 `qwen3-vl-plus` | 图片先落 OSS，再以 URL 交给模型 |
+| 全模态 | 百炼 `qwen3-omni-flash` | 图片 / 音频 / 视频 + 文本统一输入 |
 
-只差一步：把 Key 填进去
+四者共用同一把百炼 Key；讯飞的 ASR 与 TTS 各需一对凭证（见下）。
 
-```bash
-cp backend/.env.example backend/.env      # 该文件已被 .gitignore 忽略
-# 编辑 backend/.env，填写：
-#   PLATFORM_OPENAI_KEY=sk-xxxxxxxx
-uv run uvicorn app.main:create_app --factory --app-dir backend --reload --port 8000
+## 文件走向：OSS 中转
+
+云端模型读不到本机路径，因此所有多媒体文件都走同一条链路：
+
+```
+浏览器上传 → /api/files/upload → storage.put()
+            ├─ 配置了 OSS：put_object + 生成签名 URL（私有桶也能读）
+            └─ 未配置 OSS：写 data/uploads/，小文件转 data URI 内联给模型
+          → 视觉 / 全模态 / 语音接口只接收 key，每次调用现签地址
 ```
 
-| 变量 | 说明 |
-| --- | --- |
-| `PLATFORM_OPENAI_KEY` | 百炼 API Key（`sk-` 开头），**唯一必填项** |
-| `PLATFORM_OPENAI_MODEL` | 默认 `qwen-plus`；额度紧张可换 `qwen-turbo` |
-| `PLATFORM_OPENAI_BASE` | 默认 `https://dashscope.aliyuncs.com/compatible-mode/v1` |
-| `PLATFORM_LLM_PROVIDER` | `auto`（默认）/ `openai` / `ollama` / `mock` |
-| `PLATFORM_OLLAMA_HOST` | 本机 Ollama，默认 `http://127.0.0.1:11434` |
-| `PLATFORM_OLLAMA_MODEL` | 默认 `qwen2.5:7b` |
+库里只存对象名，不存签名地址——签名会过期，存下来必然失效。
 
-Key 缺失、额度用尽或网络不通时，请求不会报 500，而是降级到**内置演示引擎**：
-它不编造答案，改为把「拼装消息 → 采样参数 → 解码 → 返回前端」的链路摊开给学生看，
-界面上标注「未接入真实模型」，每次调用实际由哪个后端完成，以「调用记录」的后端字段为准。
-`backend/.env.example` 里有可直接照抄的注释版模板。
+## 配置（backend/.env）
+
+```bash
+cp backend/.env.example backend/.env     # 该文件已被 .gitignore 忽略
+```
+
+| 变量 | 用途 |
+| --- | --- |
+| `PLATFORM_OPENAI_KEY` | 百炼 Key，文本 / 视觉 / 全模态共用 |
+| `PLATFORM_OPENAI_MODEL` | 文本模型，默认 `qwen-plus` |
+| `PLATFORM_OPENAI_BASE` | 兼容地址；私有 MaaS 工作空间填 `https://ws-xxx.maas.aliyuncs.com/compatible-mode/v1` |
+| `PLATFORM_VISION_MODEL` / `PLATFORM_OMNI_MODEL` | 默认 `qwen3-vl-plus` / `qwen3-omni-flash` |
+| `PLATFORM_OSS_ENDPOINT` / `_BUCKET` / `_KEY_ID` / `_KEY_SECRET` | 四项齐备才启用 OSS |
+| `PLATFORM_OSS_SIGNED_TTL` | 签名 URL 有效期，默认 3600 秒 |
+| `PLATFORM_XFYUN_APP_ID` | 讯飞应用 ID，ASR 与 TTS 共用 |
+| `PLATFORM_XFYUN_SECRET_KEY` | ASR 签名用的 APISecret |
+| `PLATFORM_XFYUN_API_KEY` / `PLATFORM_XFYUN_API_SECRET` | TTS 签名用的 APIKey / APISecret |
+| `PLATFORM_XFYUN_LANGUAGE` | `cn` 或 `autodialect` |
+
+**缺配置时的行为**：不报 500。文本模型降级到内置演示引擎（把调用链路摊开给学生看，
+不编造答案）；语音返回 `status=unconfigured` 并说明缺哪个变量；文件退回本地存储。
+界面上每个模块都标着当前实际后端，`/api/chat/logs` 与 `/api/voice/tasks` 里能看到每次调用走的是谁。
+
+**音色库**：`tts.py` 内置 8 个常用发音人。在讯飞控制台「音色库」下载/授权更多音色后，
+把发音人编码（vcn）填进语音页的「自定义 vcn」即可，无需改代码。
 
 ## 权限边界
 
@@ -143,7 +184,7 @@ Key 缺失、额度用尽或网络不通时，请求不会报 500，而是降级
 | 页面 | 路径 | 说明 |
 | --- | --- | --- |
 | 登录 | `/login` | 账号密码登录，token 存本地，401 自动回登录页 |
-| 大模型应用 | `#/apps` | 对话体验（温度 / 长度滑杆、历史会话、👍👎 评分）、模型广场、调用记录 |
+| 大模型应用 | `#/apps` | 五个页签：文本调试 / 语音模型 / 视觉模型 / 全模态 / 调用记录 |
 | 大模型开发平台 | `#/dev` | 算力、存储与个人配额总览 |
 | 课堂平台 | `#/classroom` | 学历 / 课程方向筛选、关键字搜索、课程卡片与章节目录 |
 | 竞赛报名系统 | `#/competition` | 赛事卡片、报名建队、队员管理、资格校审、作品提交 |

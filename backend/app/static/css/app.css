@@ -169,6 +169,7 @@ button { font-family: inherit; }
 }
 
 .card-head h3 {
+  white-space: nowrap;
   margin: 0;
   font-size: 17px;
   font-weight: 600;
@@ -691,12 +692,16 @@ table.data-table {
 /* ---------------- 选项卡 ---------------- */
 .tabs {
   display: flex;
+  flex-wrap: nowrap;
   gap: 36px;
   border-bottom: 1px solid var(--border);
   padding: 0 4px;
   margin-bottom: 0;
   background: #fff;
+  overflow-x: auto;
+  scrollbar-width: none;
 }
+.tabs::-webkit-scrollbar { display: none; }
 
 .tab {
   position: relative;
@@ -706,6 +711,8 @@ table.data-table {
   cursor: pointer;
   border: none;
   background: none;
+  white-space: nowrap;
+  flex: 0 0 auto;
 }
 
 .tab.active { color: var(--blue); }
@@ -1002,7 +1009,7 @@ table.data-table {
   display: flex; align-items: flex-start; justify-content: space-between; gap: 16px;
   padding: 16px 20px; border-bottom: 1px solid var(--border);
 }
-.chat-head h3 { margin: 0 0 4px; font-size: 16px; }
+.chat-head h3 { margin: 0 0 4px; font-size: 16px; white-space: nowrap; }
 .chat-head p { margin: 0; font-size: 12px; }
 .chat-select {
   padding: 6px 10px; border: 1px solid var(--border-strong);
@@ -1067,11 +1074,19 @@ table.data-table {
 /* 模型广场 */
 .plaza-hint { padding: 16px 20px; font-size: 13px; line-height: 1.8; }
 .model-card .card-head { flex-wrap: wrap; gap: 8px; }
-.model-card .card-head h3 { flex: 1; }
+.model-card .card-head h3 {
+  white-space: nowrap; flex: 1; }
 .chip-static { cursor: default; }
 .chip-static:hover { border-color: var(--border-strong); color: var(--text-secondary); }
 .mt-18 { margin-top: 18px; }
 .status-tag.warn { background: #fff7e6; color: var(--orange); }
+
+@media (max-width: 720px) {
+  .chat-head { flex-direction: column; align-items: stretch; }
+  .head-tools { flex-wrap: wrap; }
+  .chat-select { width: 100%; }
+  .msg-main { max-width: 92%; }
+}
 
 @media (max-width: 1100px) {
   .chat-layout { grid-template-columns: 1fr; }
@@ -1081,3 +1096,39 @@ table.data-table {
   .chat-params { grid-template-columns: 1fr; gap: 12px; }
   .msg-main { max-width: 88%; }
 }
+
+/* ---------------- 大模型应用：四类模型体验 ---------------- */
+.head-tools { display: flex; align-items: center; gap: 8px; }
+.btn-sm { padding: 5px 12px; font-size: 13px; }
+.system-box {
+  padding: 14px 20px; border-bottom: 1px solid var(--border); background: #f7f9ff;
+}
+.system-box textarea {
+  width: 100%; margin-top: 6px; border: 1px solid var(--border-strong);
+  border-radius: var(--radius); padding: 8px 10px; font-size: 13px;
+  font-family: inherit; line-height: 1.6; outline: none; resize: vertical;
+}
+.system-box textarea:focus { border-color: var(--blue); }
+.row-gap { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.input-sm {
+  padding: 6px 10px; border: 1px solid var(--border-strong);
+  border-radius: var(--radius); font-size: 13px; width: 120px;
+}
+.result-box {
+  margin-top: 14px; padding: 12px 14px; border: 1px solid var(--border);
+  border-radius: var(--radius); background: #fafbfd;
+}
+.result-head {
+  display: flex; align-items: center; justify-content: space-between;
+  gap: 10px; margin-bottom: 8px; font-size: 13px;
+}
+.result-text {
+  font-size: 13px; line-height: 1.9; color: var(--text); white-space: pre-wrap;
+}
+.chip.on { border-color: var(--blue); color: var(--blue); background: #e8f1ff; }
+.card-body textarea {
+  width: 100%; border: 1px solid var(--border-strong); border-radius: var(--radius);
+  padding: 8px 10px; font-size: 13px; font-family: inherit; line-height: 1.6;
+  outline: none; resize: vertical; box-sizing: border-box;
+}
+.card-body textarea:focus { border-color: var(--blue); }

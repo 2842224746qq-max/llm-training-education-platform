@@ -8,7 +8,18 @@ from fastapi.staticfiles import StaticFiles
 
 from .config import DB_URL, STATIC_DIR
 from .db import Base, configure
-from .routers import auth, chat, competitions, courses, resources, system, users
+from .routers import (
+    auth,
+    chat,
+    competitions,
+    courses,
+    files,
+    multimodal,
+    resources,
+    system,
+    users,
+    voice,
+)
 from .seed import seed_all
 
 
@@ -44,6 +55,9 @@ def create_app(db_url: str | None = None, seed: bool = True) -> FastAPI:
     app.include_router(competitions.router)
     app.include_router(competitions.teams_router)
     app.include_router(chat.router)
+    app.include_router(files.router)
+    app.include_router(voice.router)
+    app.include_router(multimodal.router)
 
     @app.get("/api/health", tags=["系统监控"])
     def health() -> dict:

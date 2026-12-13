@@ -24,13 +24,16 @@ const Auth = {
 };
 
 async function request(path, { method = "GET", body, auth = true } = {}) {
-  const headers = { "Content-Type": "application/json" };
+  // FormData 由浏览器自己带 boundary，手动设置 Content-Type 反而会坏掉
+  const isForm = body instanceof FormData;
+  const headers = {};
+  if (!isForm) headers["Content-Type"] = "application/json";
   if (auth && Auth.token) headers.Authorization = `Bearer ${Auth.token}`;
 
   const resp = await fetch(path, {
     method,
     headers,
-    body: body === undefined ? undefined : JSON.stringify(body),
+    body: body === undefined ? undefined : isForm ? body : JSON.stringify(body),
   });
 
   if (resp.status === 401 && auth) {
@@ -105,6 +108,35 @@ const api = {
   chatFeedback: (logId, value) =>
     request(`/api/chat/${logId}/feedback`, { method: "POST", body: { value } }),
   chatLogs: (limit = 20) => request(`/api/chat/logs?limit=${limit}`),
+  chatAvailableModels: () => request("/api/chat/models/available"),
+
+  /* 文件存储（OSS） */
+  fileStatus: () => request("/api/files/status"),
+  uploadFile: (file) => {
+    const form = new FormData();
+    form.append("file", file);
+    return request("/api/files/upload", { method: "POST", body: form });
+  },
+
+  /* 语音：ASR / TTS */
+  voiceStatus: () => request("/api/voice/status"),
+  voiceList: () => request("/api/voice/voices"),
+  transcribe: (file, durationMs = 0) => {
+    const form = new FormData();
+    form.append("file", file);
+    return request(`/api/voice/transcribe?duration_ms=${Math.round(durationMs)}`, {
+      method: "POST",
+      body: form,
+    });
+  },
+  voiceTask: (id) => request(`/api/voice/tasks/${id}`),
+  voiceTasks: (limit = 20) => request(`/api/voice/tasks?limit=${limit}`),
+  tts: (body) => request("/api/voice/tts", { method: "POST", body }),
+
+  /* 视觉 / 全模态 */
+  mediaStatus: () => request("/api/multimodal/status"),
+  vision: (body) => request("/api/multimodal/vision", { method: "POST", body }),
+  omni: (body) => request("/api/multimodal/omni", { method: "POST", body }),
 };
 
 /* ---------- 通用 UI 工具 ---------- */

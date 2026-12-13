@@ -1,4 +1,4 @@
-"""数据模型：用户、课程、竞赛队伍、资源与配额、大模型调用记录。"""
+"""数据模型：用户、课程、竞赛队伍、资源与配额、大模型调用记录、语音转写任务。"""
 
 from __future__ import annotations
 
@@ -208,3 +208,24 @@ class ChatLog(Base):
     completion_tokens: Mapped[int] = mapped_column(Integer, default=0)
     feedback: Mapped[int] = mapped_column(Integer, default=0)  # 0 未评 / 1 赞 / -1 踩
     created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+
+
+class VoiceTask(Base):
+    """一次录音文件转写：文件存 OSS，任务状态与结果留档，便于学生回看与教师核查。"""
+
+    __tablename__ = "voice_tasks"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    order_id: Mapped[str] = mapped_column(String(64), default="", index=True)
+    filename: Mapped[str] = mapped_column(String(256), default="")
+    file_key: Mapped[str] = mapped_column(String(512), default="")
+    file_url: Mapped[str] = mapped_column(String(1024), default="")
+    storage: Mapped[str] = mapped_column(String(32), default="")
+    duration_ms: Mapped[int] = mapped_column(Integer, default=0)
+    status: Mapped[str] = mapped_column(String(32), default="submitted")
+    status_text: Mapped[str] = mapped_column(String(64), default="")
+    text: Mapped[str] = mapped_column(Text, default="")
+    raw_json: Mapped[str] = mapped_column(Text, default="{}")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=now)

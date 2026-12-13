@@ -284,3 +284,60 @@ class ChatLogOut(BaseModel):
 class ChatLogList(BaseModel):
     total: int
     items: list[ChatLogOut]
+
+
+class FileOut(BaseModel):
+    key: str
+    url: str
+    size: int
+    storage: str
+
+
+class VoiceTaskOut(BaseModel):
+    id: int
+    order_id: str
+    filename: str
+    file_url: str
+    storage: str
+    duration_ms: int
+    status: str
+    status_text: str
+    text: str
+    created_at: datetime
+
+
+class VoiceTaskList(BaseModel):
+    total: int
+    items: list[VoiceTaskOut]
+
+
+class TtsIn(BaseModel):
+    text: str = Field(min_length=1, max_length=2000)
+    vcn: str = "xiaoyan"
+    speed: int = Field(default=50, ge=0, le=100)
+    volume: int = Field(default=50, ge=0, le=100)
+    pitch: int = Field(default=50, ge=0, le=100)
+
+
+class TtsOut(BaseModel):
+    status: str
+    message: str = ""
+    vcn: str
+    url: str
+    size: int
+    storage: str
+
+
+class MediaRequest(BaseModel):
+    prompt: str = ""
+    file_key: str = ""
+    media_url: str = ""
+    media_kind: str = "image"
+
+
+class MediaReply(BaseModel):
+    reply: str
+    model: str
+    provider: str
+    latency_ms: int
+    message: str = ""

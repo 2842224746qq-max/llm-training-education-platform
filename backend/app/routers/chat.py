@@ -72,6 +72,15 @@ MODELS: list[ModelCard] = [
 ]
 
 
+# 模型广场里的卡片 id 是展示用的抽象名，不能直接当模型名发给网关
+CARD_IDS = {"text-chat", "reason-chat", "vision-chat", "agent-course"}
+
+
+def _resolve_model(name: str) -> str | None:
+    name = (name or "").strip()
+    return None if not name or name in CARD_IDS else name
+
+
 def _to_log(item: ChatLog) -> ChatLogOut:
     return ChatLogOut(
         id=item.id,
@@ -107,6 +116,18 @@ def list_models(user: CurrentUser) -> ModelList:
         backend_online=backend["online"],
         items=MODELS,
     )
+
+
+@router.get("/models/available", response_model=dict)
+def available_models(user: CurrentUser) -> dict:
+    """当前网关实际可用的模型清单，供「模型自选」下拉框使用。"""
+    items = ai.list_models()
+    return {
+        "default": ai.OPENAI_MODEL,
+        "provider": ai.status()["provider"],
+        "total": len(items),
+        "items": items,
+    }
 
 
 @router.get("/sessions", response_model=SessionList)
@@ -198,7 +219,12 @@ def send_message(payload: ChatRequest, user: CurrentUser, db: DB) -> ChatReply:
         messages.append({"role": row.role, "content": row.content})
     messages.append({"role": "user", "content": prompt})
 
-    result = ai.chat(messages, temperature=payload.temperature, max_tokens=payload.max_tokens)
+    result = ai.chat(
+        messages,
+        temperature=payload.temperature,
+        max_tokens=payload.max_tokens,
+        model=_resolve_model(payload.model),
+    )
 
     db.add(ChatMessage(session_id=session.id, role="user", content=prompt))
     db.add(

@@ -19,10 +19,12 @@ from __future__ import annotations
 
 import json
 import os
+import time
 import urllib.error
 import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 ENV_FILE = Path(__file__).resolve().parent.parent / ".env"
 
@@ -118,26 +120,31 @@ def _chat_ollama(messages: list[dict], temperature: float, max_tokens: int) -> C
     )
 
 
-def _chat_openai(messages: list[dict], temperature: float, max_tokens: int) -> ChatResult:
+def _chat_openai(
+    messages: list[dict], temperature: float, max_tokens: int, model: str | None = None
+) -> ChatResult:
+    chosen = model or OPENAI_MODEL
     payload = {
-        "model": OPENAI_MODEL,
+        "model": chosen,
         "messages": messages,
         "temperature": temperature,
         "max_tokens": max_tokens,
     }
+    started = time.time()
     data = _post_json(
         f"{OPENAI_BASE}/chat/completions",
         payload,
         {"Authorization": f"Bearer {OPENAI_KEY}"},
     )
+    elapsed = int((time.time() - started) * 1000)
     choices = data.get("choices") or [{}]
     message = (choices[0].get("message") or {}).get("content", "")
     usage = data.get("usage") or {}
     return ChatResult(
         reply=(message or "（模型返回空内容）").strip(),
-        provider="openai",
-        model=OPENAI_MODEL,
-        latency_ms=0,
+        provider="dashscope" if _is_dashscope(OPENAI_BASE) else "openai",
+        model=chosen,
+        latency_ms=elapsed,
         prompt_tokens=int(usage.get("prompt_tokens") or 0),
         completion_tokens=int(usage.get("completion_tokens") or 0),
     )
@@ -170,6 +177,7 @@ def chat(
     messages: list[dict],
     temperature: float = 0.7,
     max_tokens: int = 1024,
+    model: str | None = None,
 ) -> ChatResult:
     """按配置顺序选一个后端完成一次对话，调用失败时降级到演示引擎。"""
     order: list[str]
@@ -191,7 +199,7 @@ def chat(
         try:
             if name == "ollama":
                 return _chat_ollama(messages, temperature, max_tokens)
-            return _chat_openai(messages, temperature, max_tokens)
+            return _chat_openai(messages, temperature, max_tokens, model)
         except (urllib.error.URLError, TimeoutError, OSError, ValueError, KeyError):
             continue
 
@@ -207,8 +215,37 @@ def chat(
     )
 
 
+_MODELS_CACHE: dict[str, Any] = {"ts": 0.0, "ids": []}
+
+
+def list_models(refresh: bool = False) -> list[str]:
+    """拉取当前网关实际可用的模型清单，供前端「模型自选」。缓存 5 分钟。"""
+    if not (OPENAI_BASE and OPENAI_KEY):
+        return [OPENAI_MODEL]
+    now = time.time()
+    if not refresh and _MODELS_CACHE["ids"] and now - _MODELS_CACHE["ts"] < 300:
+        return _MODELS_CACHE["ids"]  # type: ignore[return-value]
+
+    url = f"{OPENAI_BASE}/models"
+    req = urllib.request.Request(url, method="GET")
+    req.add_header("Authorization", f"Bearer {OPENAI_KEY}")
+    try:
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+        ids = sorted(str(m.get("id")) for m in data.get("data", []) if m.get("id"))
+    except (urllib.error.URLError, TimeoutError, OSError, ValueError):
+        return [OPENAI_MODEL]
+
+    _MODELS_CACHE["ids"] = ids or [OPENAI_MODEL]
+    _MODELS_CACHE["ts"] = now
+    return _MODELS_CACHE["ids"]  # type: ignore[return-value]
+
+
 def _is_dashscope(base: str) -> bool:
-    return "dashscope.aliyuncs.com" in base
+    """百炼的公有地址与私有 MaaS 工作空间都落在 aliyuncs.com 域名下。"""
+    return "dashscope.aliyuncs.com" in base or (
+        "aliyuncs.com" in base and "maas" in base
+    )
 
 
 def status() -> dict:
