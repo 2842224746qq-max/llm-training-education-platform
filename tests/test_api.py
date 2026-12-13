@@ -1,0 +1,407 @@
+"""后端接口测试：覆盖登录鉴权、用户管理、系统监控、资源分配、课程平台、竞赛平台。"""
+
+from __future__ import annotations
+
+import pytest
+from fastapi.testclient import TestClient
+
+from app.main import create_app
+
+
+@pytest.fixture(scope="session")
+def client(tmp_path_factory):
+    db_path = tmp_path_factory.mktemp("db") / "test.db"
+    app = create_app(db_url=f"sqlite:///{db_path}", seed=True)
+    with TestClient(app) as c:
+        yield c
+
+
+def auth(client: TestClient, username: str, password: str) -> dict:
+    resp = client.post("/api/auth/login", json={"username": username, "password": password})
+    assert resp.status_code == 200, resp.text
+    return {"Authorization": f"Bearer {resp.json()['access_token']}"}
+
+
+@pytest.fixture(scope="session")
+def admin(client):
+    return auth(client, "admin", "admin123")
+
+
+@pytest.fixture(scope="session")
+def teacher(client):
+    return auth(client, "teacher", "teacher123")
+
+
+@pytest.fixture(scope="session")
+def student(client):
+    return auth(client, "student", "student123")
+
+
+# ---------------------------------------------------------------- 登录 / 鉴权
+def test_login_returns_token_and_user(client):
+    data = client.post(
+        "/api/auth/login", json={"username": "admin", "password": "admin123"}
+    ).json()
+    assert data["token_type"] == "bearer"
+    assert data["user"]["username"] == "admin"
+    assert data["user"]["role"] == "admin"
+    assert "password" not in data["user"]
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"username": "admin", "password": "wrong"},
+        {"username": "nobody", "password": "admin123"},
+        {"username": "", "password": ""},
+    ],
+)
+def test_login_rejects_bad_credentials(client, payload):
+    assert client.post("/api/auth/login", json=payload).status_code == 401
+
+
+def test_me_requires_token(client, admin):
+    assert client.get("/api/auth/me").status_code == 401
+    resp = client.get("/api/auth/me", headers=admin)
+    assert resp.status_code == 200
+    assert resp.json()["username"] == "admin"
+
+
+def test_invalid_token_rejected(client):
+    resp = client.get("/api/auth/me", headers={"Authorization": "Bearer not-a-token"})
+    assert resp.status_code == 401
+
+
+def test_logout_ok(client, student):
+    assert client.post("/api/auth/logout", headers=student).json()["ok"] is True
+
+
+# ---------------------------------------------------------------- 用户管理
+def test_list_users_filter_by_role(client, admin):
+    body = client.get("/api/users?role=teacher", headers=admin).json()
+    assert body["total"] >= 1
+    assert all(u["role"] == "teacher" for u in body["items"])
+
+    body = client.get("/api/users?q=stud", headers=admin).json()
+    assert any("stud" in u["username"] for u in body["items"])
+
+
+def test_user_crud_flow(client, admin):
+    created = client.post(
+        "/api/users",
+        headers=admin,
+        json={
+            "username": "teacher02",
+            "name": "李老师",
+            "role": "teacher",
+            "password": "pass1234",
+            "school": "示例高职",
+        },
+    )
+    assert created.status_code == 201, created.text
+    user = created.json()
+    assert user["role"] == "teacher"
+    assert user["status"] == "active"
+
+    # 重复用户名
+    dup = client.post(
+        "/api/users",
+        headers=admin,
+        json={"username": "teacher02", "name": "重复", "role": "teacher"},
+    )
+    assert dup.status_code == 409
+
+    # 新账号可以登录
+    auth(client, "teacher02", "pass1234")
+
+    patched = client.patch(
+        f"/api/users/{user['id']}", headers=admin, json={"status": "disabled"}
+    )
+    assert patched.status_code == 200
+    assert patched.json()["status"] == "disabled"
+    assert (
+        client.post(
+            "/api/auth/login", json={"username": "teacher02", "password": "pass1234"}
+        ).status_code
+        == 403
+    )
+
+    assert client.delete(f"/api/users/{user['id']}", headers=admin).status_code == 204
+    assert client.get(f"/api/users/{user['id']}", headers=admin).status_code == 404
+
+
+def test_user_validation_rejects_unknown_role(client, admin):
+    resp = client.post(
+        "/api/users", headers=admin, json={"username": "x1", "name": "x", "role": "root"}
+    )
+    assert resp.status_code == 422
+
+
+def test_only_admin_manages_users(client, teacher, student):
+    for headers in (teacher, student):
+        assert client.get("/api/users", headers=headers).status_code == 403
+        assert (
+            client.post(
+                "/api/users",
+                headers=headers,
+                json={"username": "hack", "name": "h", "role": "student"},
+            ).status_code
+            == 403
+        )
+
+
+def test_admin_cannot_delete_self(client, admin):
+    me = client.get("/api/auth/me", headers=admin).json()
+    assert client.delete(f"/api/users/{me['id']}", headers=admin).status_code == 400
+
+
+# ---------------------------------------------------------------- 系统监控
+def test_system_overview(client, admin):
+    body = client.get("/api/system/overview", headers=admin).json()
+    for key in ("teachers", "students", "online_teachers", "online_students", "cpu", "gpu"):
+        assert key in body
+    storage = body["storage"]
+    assert storage["total_gb"] > 0
+    assert 0 <= storage["percent"] <= 100
+    assert round(storage["used_gb"] + storage["free_gb"], 1) == pytest.approx(
+        storage["total_gb"], abs=0.2
+    )
+    assert body["students"] >= 1
+
+
+def test_system_history_points(client, admin):
+    body = client.get("/api/system/history?points=12", headers=admin).json()
+    assert len(body["timestamps"]) == 12
+    assert len(body["cpu"]) == 12
+    assert len(body["gpu"]) == 12
+    assert all(0 <= v <= 100 for v in body["cpu"] + body["gpu"])
+
+
+def test_monitoring_requires_login(client):
+    assert client.get("/api/system/overview").status_code == 401
+
+
+# ---------------------------------------------------------------- 资源分配
+def test_resources_list_and_tabs(client, admin):
+    items = client.get("/api/resources", headers=admin).json()["items"]
+    names = {r["name"] for r in items}
+    assert {"CPU Cores", "GPU Memory", "Storage"} <= names
+    for r in items:
+        assert r["total"] > 0
+        assert r["available"] <= r["total"]
+
+    available = client.get("/api/resources/available", headers=admin).json()["items"]
+    assert all(r["available"] > 0 for r in available)
+
+    mine = client.get("/api/resources/user", headers=admin).json()["items"]
+    assert isinstance(mine, list)
+
+
+def test_assign_quota(client, admin, student):
+    student_id = client.get("/api/auth/me", headers=student).json()["id"]
+    resources = client.get("/api/resources", headers=admin).json()["items"]
+    cpu = next(r for r in resources if r["name"] == "CPU Cores")
+
+    resp = client.post(
+        "/api/resources/assign",
+        headers=admin,
+        json={"resource_id": cpu["id"], "user_id": student_id, "amount": 4},
+    )
+    assert resp.status_code == 201, resp.text
+    assert resp.json()["amount"] == 4
+
+    mine = client.get("/api/resources/user", headers=student).json()["items"]
+    assert any(item["resource_id"] == cpu["id"] and item["amount"] == 4 for item in mine)
+
+    # 超出可用量
+    too_much = client.post(
+        "/api/resources/assign",
+        headers=admin,
+        json={"resource_id": cpu["id"], "user_id": student_id, "amount": 10_000},
+    )
+    assert too_much.status_code == 400
+
+
+def test_assign_quota_forbidden_for_student(client, student):
+    resp = client.post(
+        "/api/resources/assign",
+        headers=student,
+        json={"resource_id": 1, "user_id": 1, "amount": 1},
+    )
+    assert resp.status_code == 403
+
+
+# ---------------------------------------------------------------- 课程平台
+def test_courses_filters(client):
+    resp = client.get("/api/courses")
+    assert resp.status_code == 200
+    items = resp.json()["items"]
+    assert len(items) >= 5
+    first = items[0]
+    for key in ("id", "title", "level", "category", "chapters", "hours", "badge_color"):
+        assert key in first
+
+    assert all(
+        c["category"] == "Python"
+        for c in client.get("/api/courses?category=Python").json()["items"]
+    )
+    assert all(
+        c["level"] == "高职" for c in client.get("/api/courses?level=高职").json()["items"]
+    )
+    search = client.get("/api/courses?q=深度").json()["items"]
+    assert search and all("深度" in c["title"] for c in search)
+    assert client.get("/api/courses?category=不存在").json()["total"] == 0
+
+
+def test_course_detail(client):
+    cid = client.get("/api/courses").json()["items"][0]["id"]
+    detail = client.get(f"/api/courses/{cid}").json()
+    assert detail["id"] == cid
+    assert isinstance(detail["chapter_list"], list) and detail["chapter_list"]
+    assert client.get("/api/courses/999999").status_code == 404
+
+
+# ---------------------------------------------------------------- 竞赛平台
+def test_competition_list(client):
+    items = client.get("/api/competitions").json()["items"]
+    assert items
+    assert {"id", "title", "status", "signup_end", "team_size_max"} <= set(items[0])
+
+
+def test_student_team_flow(client, admin, teacher, student):
+    comp = client.get("/api/competitions").json()["items"][0]
+
+    created = client.post(
+        f"/api/competitions/{comp['id']}/teams",
+        headers=student,
+        json={"name": "深蓝一队", "school": "示例本科"},
+    )
+    assert created.status_code == 201, created.text
+    team = created.json()
+    assert team["status"] == "pending_school_review"
+    assert team["captain"]["username"] == "student"
+
+    # 重名
+    assert (
+        client.post(
+            f"/api/competitions/{comp['id']}/teams",
+            headers=student,
+            json={"name": "深蓝一队", "school": "示例本科"},
+        ).status_code
+        == 409
+    )
+
+    # 学生无审核权
+    assert (
+        client.post(
+            f"/api/teams/{team['id']}/review", headers=student, json={"approve": True}
+        ).status_code
+        == 403
+    )
+
+    # 未通过校审不可提交
+    assert (
+        client.post(
+            f"/api/teams/{team['id']}/submissions",
+            headers=student,
+            json={"stage": "初赛", "title": "方案书", "content": "demo"},
+        ).status_code
+        == 400
+    )
+
+    reviewed = client.post(
+        f"/api/teams/{team['id']}/review",
+        headers=admin,
+        json={"approve": True, "reason": "材料齐全"},
+    )
+    assert reviewed.status_code == 200
+    assert reviewed.json()["status"] == "active"
+
+    submitted = client.post(
+        f"/api/teams/{team['id']}/submissions",
+        headers=student,
+        json={"stage": "初赛", "title": "方案书", "content": "demo"},
+    )
+    assert submitted.status_code == 201
+    assert submitted.json()["status"] == "submitted"
+
+
+def test_team_members_and_visibility(client, admin, teacher, student):
+    comp = client.get("/api/competitions").json()["items"][0]
+    team = next(
+        t
+        for t in client.get(f"/api/competitions/{comp['id']}/teams", headers=admin).json()["items"]
+        if t["captain"]["username"] == "student"
+    )
+
+    members = client.get("/api/users?role=student", headers=admin).json()["items"]
+    other = next(u for u in members if u["username"] != "student")
+
+    added = client.post(
+        f"/api/teams/{team['id']}/members", headers=student, json={"user_id": other["id"]}
+    )
+    assert added.status_code == 201, added.text
+    assert len(added.json()["members"]) == 2
+
+    # 非队长（队员）不能加人
+    member_token = auth(client, other["username"], "student123")
+    assert (
+        client.post(
+            f"/api/teams/{team['id']}/members",
+            headers=member_token,
+            json={"user_id": members[0]["id"]},
+        ).status_code
+        == 403
+    )
+
+    # 学生只能看到自己的队伍
+    visible = client.get(f"/api/competitions/{comp['id']}/teams", headers=student).json()[
+        "items"
+    ]
+    assert all(t["captain"]["username"] == "student" for t in visible)
+
+    removed = client.delete(
+        f"/api/teams/{team['id']}/members/{other['id']}", headers=student
+    )
+    assert removed.status_code == 200
+    assert len(removed.json()["members"]) == 1
+
+
+def test_team_size_limit(client, admin, student):
+    comp = next(
+        c
+        for c in client.get("/api/competitions").json()["items"]
+        if c["team_size_max"] == 1
+    )
+    created = client.post(
+        f"/api/competitions/{comp['id']}/teams",
+        headers=student,
+        json={"name": "独行队", "school": "示例本科"},
+    )
+    assert created.status_code == 201
+    team = created.json()
+    users = client.get("/api/users?role=student", headers=admin).json()["items"]
+    other = next(u for u in users if u["username"] != "student")
+    resp = client.post(
+        f"/api/teams/{team['id']}/members", headers=student, json={"user_id": other["id"]}
+    )
+    assert resp.status_code == 400
+    assert "人数" in resp.json()["detail"]
+
+
+def test_competition_stats(client, admin):
+    body = client.get("/api/competitions/stats", headers=admin).json()
+    assert body["competitions"] >= 1
+    assert body["teams"] >= 1
+    assert body["pending_review"] >= 0
+
+
+# ---------------------------------------------------------------- 首页 / 静态资源
+def test_index_served(client):
+    resp = client.get("/")
+    assert resp.status_code == 200
+    assert "大模型教学平台" in resp.text
+
+
+def test_api_docs_available(client):
+    assert client.get("/api/health").json()["status"] == "ok"

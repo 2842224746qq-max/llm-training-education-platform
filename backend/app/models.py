@@ -1,0 +1,162 @@
+"""数据模型：用户、课程、竞赛队伍、资源与配额。"""
+
+from __future__ import annotations
+
+import json
+from datetime import datetime
+from typing import Any
+
+from sqlalchemy import (
+    DateTime,
+    ForeignKey,
+    Integer,
+    String,
+    Text,
+    UniqueConstraint,
+    func,
+)
+from sqlalchemy.orm import Mapped, mapped_column
+
+from .db import Base
+
+
+def now() -> datetime:
+    return datetime.now().replace(microsecond=0)
+
+
+class User(Base):
+    __tablename__ = "users"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    username: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    name: Mapped[str] = mapped_column(String(64))
+    role: Mapped[str] = mapped_column(String(16), index=True)  # admin / teacher / student
+    password_hash: Mapped[str] = mapped_column(String(256), default="")
+    email: Mapped[str] = mapped_column(String(128), default="")
+    phone: Mapped[str] = mapped_column(String(32), default="")
+    school: Mapped[str] = mapped_column(String(128), default="")
+    status: Mapped[str] = mapped_column(String(16), default="active")  # active / disabled
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+    last_seen: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+
+class Course(Base):
+    __tablename__ = "courses"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    title: Mapped[str] = mapped_column(String(128), index=True)
+    level: Mapped[str] = mapped_column(String(16), index=True)  # 本科 / 高职 / 通识
+    category: Mapped[str] = mapped_column(String(32), index=True)
+    description: Mapped[str] = mapped_column(String(512), default="")
+    chapters: Mapped[int] = mapped_column(Integer, default=0)
+    hours: Mapped[int] = mapped_column(Integer, default=0)
+    chapter_json: Mapped[str] = mapped_column(Text, default="[]")
+    sort: Mapped[int] = mapped_column(Integer, default=0)
+
+    @property
+    def chapter_list(self) -> list[str]:
+        return json.loads(self.chapter_json or "[]")
+
+
+class Competition(Base):
+    __tablename__ = "competitions"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    title: Mapped[str] = mapped_column(String(160))
+    subtitle: Mapped[str] = mapped_column(String(256), default="")
+    description: Mapped[str] = mapped_column(String(1024), default="")
+    status: Mapped[str] = mapped_column(String(16), default="报名中")  # 报名中/进行中/已结束
+    level: Mapped[str] = mapped_column(String(16), default="本科")
+    team_size_min: Mapped[int] = mapped_column(Integer, default=1)
+    team_size_max: Mapped[int] = mapped_column(Integer, default=4)
+    signup_start: Mapped[datetime] = mapped_column(DateTime, default=now)
+    signup_end: Mapped[datetime] = mapped_column(DateTime, default=now)
+    contest_start: Mapped[datetime] = mapped_column(DateTime, default=now)
+    contest_end: Mapped[datetime] = mapped_column(DateTime, default=now)
+    tracks_json: Mapped[str] = mapped_column(Text, default="[]")
+
+    @property
+    def tracks(self) -> list[str]:
+        return json.loads(self.tracks_json or "[]")
+
+
+class Team(Base):
+    __tablename__ = "teams"
+    __table_args__ = (UniqueConstraint("competition_id", "name", name="uq_team_name"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    competition_id: Mapped[int] = mapped_column(ForeignKey("competitions.id"), index=True)
+    name: Mapped[str] = mapped_column(String(96))
+    school: Mapped[str] = mapped_column(String(128), default="")
+    track: Mapped[str] = mapped_column(String(64), default="")
+    captain_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    advisor_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    status: Mapped[str] = mapped_column(String(32), default="pending_school_review")
+    review_comment: Mapped[str] = mapped_column(String(256), default="")
+    reviewed_by: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+
+
+class TeamMember(Base):
+    __tablename__ = "team_members"
+    __table_args__ = (UniqueConstraint("team_id", "user_id", name="uq_team_member"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    team_id: Mapped[int] = mapped_column(ForeignKey("teams.id"), index=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    role: Mapped[str] = mapped_column(String(16), default="member")  # captain / member
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+
+
+class Submission(Base):
+    __tablename__ = "submissions"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    team_id: Mapped[int] = mapped_column(ForeignKey("teams.id"), index=True)
+    stage: Mapped[str] = mapped_column(String(32), default="初赛")
+    title: Mapped[str] = mapped_column(String(160), default="")
+    content: Mapped[str] = mapped_column(Text, default="")
+    status: Mapped[str] = mapped_column(String(16), default="submitted")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+
+
+class Resource(Base):
+    __tablename__ = "resources"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    name: Mapped[str] = mapped_column(String(64))
+    type: Mapped[str] = mapped_column(String(32), default="compute")  # compute / storage
+    total: Mapped[float] = mapped_column(default=0.0)
+    unit: Mapped[str] = mapped_column(String(16), default="cores")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+
+    @property
+    def total_text(self) -> str:
+        if float(self.total).is_integer():
+            return f"{int(self.total)} {self.unit}"
+        return f"{self.total:.2f} {self.unit}"
+
+
+class Allocation(Base):
+    __tablename__ = "allocations"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    resource_id: Mapped[int] = mapped_column(ForeignKey("resources.id"), index=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    amount: Mapped[float] = mapped_column(default=0.0)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+
+
+class OperationLog(Base):
+    __tablename__ = "operation_logs"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    actor_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    action: Mapped[str] = mapped_column(String(64))
+    target: Mapped[str] = mapped_column(String(128), default="")
+    detail: Mapped[str] = mapped_column(String(512), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=func.now())
+
+
+def as_dict(model: Any) -> dict[str, Any]:
+    return {c.name: getattr(model, c.name) for c in model.__table__.columns}
