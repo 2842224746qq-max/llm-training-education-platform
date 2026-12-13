@@ -1,0 +1,69 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>登录 · 大模型教学平台</title>
+  <link rel="icon" href="/static/img/logo.svg" type="image/svg+xml" />
+  <link rel="stylesheet" href="/static/css/app.css" />
+</head>
+<body>
+  <div class="login-page">
+    <form class="login-card" id="login-form" autocomplete="on">
+      <div class="login-brand">
+        <img src="/static/img/logo.svg" alt="logo" width="34" height="34" />
+        <span>大模型教学平台</span>
+      </div>
+      <p class="login-sub">大模型训推教一体化教学与实训平台</p>
+
+      <div class="field">
+        <label for="username">账号</label>
+        <input id="username" name="username" placeholder="请输入账号" value="admin" required />
+      </div>
+      <div class="field">
+        <label for="password">密码</label>
+        <input id="password" name="password" type="password" placeholder="请输入密码" value="admin123" required />
+      </div>
+
+      <div class="login-error" id="login-error"></div>
+      <button class="btn btn-primary login-btn" type="submit">登 录</button>
+
+      <div class="demo-accounts">
+        演示账号：<b>admin / admin123</b>（管理员）· <b>teacher / teacher123</b>（教师）· <b>student / student123</b>（学生）
+      </div>
+    </form>
+  </div>
+
+  <script src="/static/js/api.js"></script>
+  <script>
+    const form = document.getElementById("login-form");
+    const errorBox = document.getElementById("login-error");
+
+    if (Auth.token) {
+      fetch("/api/auth/me", { headers: { Authorization: `Bearer ${Auth.token}` } })
+        .then((r) => (r.ok ? (window.location.href = "/") : Auth.clear()))
+        .catch(() => Auth.clear());
+    }
+
+    form.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      errorBox.textContent = "";
+      const button = form.querySelector("button[type=submit]");
+      button.disabled = true;
+      button.textContent = "登录中…";
+      try {
+        const data = await api.login(
+          document.getElementById("username").value.trim(),
+          document.getElementById("password").value
+        );
+        Auth.save(data.access_token, data.user);
+        window.location.href = "/";
+      } catch (error) {
+        errorBox.textContent = error.message;
+        button.disabled = false;
+        button.textContent = "登 录";
+      }
+    });
+  </script>
+</body>
+</html>
