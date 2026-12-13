@@ -94,22 +94,33 @@ uv run pytest
 | POST | `/api/chat/{log_id}/feedback` | 回答评分 👍/👎，`value` 取 1 / -1 / 0 |
 | GET | `/api/chat/logs?limit=N` | 调用记录（学生只看自己，管理员 / 教师看全部） |
 
-## 接入真实大模型
+## 接入真实大模型（阿里云百炼免费额度）
 
-`backend/app/ai.py` 是唯一的模型调用出口，按「本机 Ollama → OpenAI 兼容接口 → 内置演示引擎」的顺序自动选择，
-配置全部走环境变量，改完重启即生效：
+`backend/app/ai.py` 是唯一的模型调用出口，默认顺序为 **阿里云百炼（DashScope）→ 本机 Ollama → 内置演示引擎**。
+百炼提供 OpenAI 兼容接口，新账号按模型发放免费 token 额度，课堂演示完全够用。
+
+只差一步：把 Key 填进去
+
+```bash
+cp backend/.env.example backend/.env      # 该文件已被 .gitignore 忽略
+# 编辑 backend/.env，填写：
+#   PLATFORM_OPENAI_KEY=sk-xxxxxxxx
+uv run uvicorn app.main:create_app --factory --app-dir backend --reload --port 8000
+```
 
 | 变量 | 说明 |
 | --- | --- |
-| `PLATFORM_LLM_PROVIDER` | `auto`（默认）/ `ollama` / `openai` / `mock` |
-| `PLATFORM_OLLAMA_HOST` | 默认 `http://127.0.0.1:11434` |
-| `PLATFORM_OLLAMA_MODEL` | 默认 `qwen2.5:7b`，需先 `ollama pull` |
-| `PLATFORM_OPENAI_BASE` | 如 `https://dashscope.aliyuncs.com/compatible-mode/v1` |
-| `PLATFORM_OPENAI_KEY` | 在线接口密钥 |
-| `PLATFORM_OPENAI_MODEL` | 如 `qwen-plus` |
+| `PLATFORM_OPENAI_KEY` | 百炼 API Key（`sk-` 开头），**唯一必填项** |
+| `PLATFORM_OPENAI_MODEL` | 默认 `qwen-plus`；额度紧张可换 `qwen-turbo` |
+| `PLATFORM_OPENAI_BASE` | 默认 `https://dashscope.aliyuncs.com/compatible-mode/v1` |
+| `PLATFORM_LLM_PROVIDER` | `auto`（默认）/ `openai` / `ollama` / `mock` |
+| `PLATFORM_OLLAMA_HOST` | 本机 Ollama，默认 `http://127.0.0.1:11434` |
+| `PLATFORM_OLLAMA_MODEL` | 默认 `qwen2.5:7b` |
 
-没有任何后端可用时走**内置演示引擎**：它不编造答案，而是把「拼装消息 → 采样参数 → 解码 → 返回前端」
-的链路摊开给学生看，并在界面顶部明确标注「未接入真实模型」，避免课堂演示被误当成真实能力。
+Key 缺失、额度用尽或网络不通时，请求不会报 500，而是降级到**内置演示引擎**：
+它不编造答案，改为把「拼装消息 → 采样参数 → 解码 → 返回前端」的链路摊开给学生看，
+界面上标注「未接入真实模型」，每次调用实际由哪个后端完成，以「调用记录」的后端字段为准。
+`backend/.env.example` 里有可直接照抄的注释版模板。
 
 ## 权限边界
 

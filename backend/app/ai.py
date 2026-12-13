@@ -1,17 +1,18 @@
-"""大模型接入层：本地 Ollama 优先，其次 OpenAI 兼容在线接口，都没有时走内置演示引擎。
+"""大模型接入层：默认走阿里云百炼（DashScope）的免费额度，其次本机 Ollama，都没有时走内置演示引擎。
 
-配置通过环境变量覆盖，不需要改代码：
+百炼提供 OpenAI 兼容接口，新账号每个模型有免费 token 额度，教学演示足够用。
+配置写在环境变量或 `backend/.env`（该文件已被 git 忽略），不需要改代码：
 
 | 变量 | 作用 |
 | --- | --- |
-| `PLATFORM_LLM_PROVIDER` | `auto`（默认）/ `ollama` / `openai` / `mock` |
-| `PLATFORM_OLLAMA_HOST` | 默认 `http://127.0.0.1:11434` |
+| `PLATFORM_LLM_PROVIDER` | `auto`（默认，按 百炼→ollama→mock 降级）/ `openai` / `ollama` / `mock` |
+| `PLATFORM_OPENAI_BASE` | 默认 `https://dashscope.aliyuncs.com/compatible-mode/v1` |
+| `PLATFORM_OPENAI_KEY` | 百炼 API Key（`sk-` 开头），这是唯一需要自己填的 |
+| `PLATFORM_OPENAI_MODEL` | 默认 `qwen-plus`，免费额度紧可换 `qwen-turbo` |
+| `PLATFORM_OLLAMA_HOST` | 本机 Ollama 地址，默认 `http://127.0.0.1:11434` |
 | `PLATFORM_OLLAMA_MODEL` | 默认 `qwen2.5:7b` |
-| `PLATFORM_OPENAI_BASE` | 形如 `https://dashscope.aliyuncs.com/compatible-mode/v1` |
-| `PLATFORM_OPENAI_KEY` | 在线接口密钥 |
-| `PLATFORM_OPENAI_MODEL` | 在线模型名，如 `qwen-plus` |
 
-`mock` 保证没有显卡、没有外网时课堂演示仍然可用，回复会明确标注为演示数据。
+`mock` 保证断网或额度用尽时课堂演示仍然可用，回复会明确标注为演示数据。
 """
 
 from __future__ import annotations
@@ -21,10 +22,31 @@ import os
 import urllib.error
 import urllib.request
 from dataclasses import dataclass
+from pathlib import Path
+
+ENV_FILE = Path(__file__).resolve().parent.parent / ".env"
+
+
+def _load_env_file() -> None:
+    """读取 backend/.env（KEY=VALUE 每行一条），已存在的环境变量优先。"""
+    if not ENV_FILE.exists():
+        return
+    for raw in ENV_FILE.read_text(encoding="utf-8").splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, value = line.split("=", 1)
+        os.environ.setdefault(key.strip(), value.strip().strip('"').strip("'"))
+
+
+_load_env_file()
+
+# 阿里云百炼（DashScope）的 OpenAI 兼容地址，新账号按模型发放免费额度
+DEFAULT_DASHSCOPE_BASE = "https://dashscope.aliyuncs.com/compatible-mode/v1"
 
 OLLAMA_HOST = os.getenv("PLATFORM_OLLAMA_HOST", "http://127.0.0.1:11434").rstrip("/")
 OLLAMA_MODEL = os.getenv("PLATFORM_OLLAMA_MODEL", "qwen2.5:7b")
-OPENAI_BASE = os.getenv("PLATFORM_OPENAI_BASE", "").rstrip("/")
+OPENAI_BASE = os.getenv("PLATFORM_OPENAI_BASE", DEFAULT_DASHSCOPE_BASE).rstrip("/")
 OPENAI_KEY = os.getenv("PLATFORM_OPENAI_KEY", "")
 OPENAI_MODEL = os.getenv("PLATFORM_OPENAI_MODEL", "qwen-plus")
 PROVIDER = os.getenv("PLATFORM_LLM_PROVIDER", "auto").lower()
@@ -131,15 +153,15 @@ def _mock_reply(messages: list[dict], temperature: float) -> str:
     lines = [
         f"{head}",
         "",
-        "当前没有检测到可用的模型服务（本地 Ollama 未启动，也没有配置在线接口密钥），"
+        "当前没有检测到可用的模型服务（未配置阿里云百炼 API Key，本机也没有运行 Ollama），"
         "所以这条回复来自平台内置的演示引擎，用来说明一次大模型调用的完整链路：",
         f"① 拼装消息：system 提示 {len(system)} 字 + 历史 {rounds} 轮 + 本轮提问；",
         f"② 采样参数：temperature={temperature:.2f}，本次讲解风格{style}；",
         "③ 解码生成：逐 token 采样出候选词，再按上下文择优拼成句子；",
         "④ 返回前端：同时带回模型名、耗时与 token 用量。",
         "",
-        "想看到真实模型输出，二选一：本机装 Ollama 后执行 `ollama pull qwen2.5:7b`，"
-        "或设置环境变量 PLATFORM_OPENAI_BASE / PLATFORM_OPENAI_KEY 指向任意 OpenAI 兼容接口。",
+        "想看到真实模型输出：在 backend/.env 里填 PLATFORM_OPENAI_KEY=<阿里云百炼 API Key>，"
+        "保存后重启服务即可，默认模型 qwen-plus 走免费额度。",
     ]
     return "\n".join(lines)
 
@@ -158,7 +180,8 @@ def chat(
     elif PROVIDER == "mock":
         order = []
     else:
-        order = ["ollama", "openai"]
+        # 阿里云百炼的免费额度最省事，优先；本机 Ollama 作为离线兜底
+        order = ["openai", "ollama"]
 
     for name in order:
         if name == "ollama" and not ollama_available():
@@ -184,10 +207,17 @@ def chat(
     )
 
 
+def _is_dashscope(base: str) -> bool:
+    return "dashscope.aliyuncs.com" in base
+
+
 def status() -> dict:
     """前端据此显示当前后端与模型名，避免学生误以为演示引擎是真实模型。"""
+    if PROVIDER == "ollama" and ollama_available():
+        return {"provider": "ollama", "model": OLLAMA_MODEL, "online": True}
+    if PROVIDER != "mock" and PROVIDER != "ollama" and OPENAI_BASE and OPENAI_KEY:
+        label = "dashscope" if _is_dashscope(OPENAI_BASE) else "openai"
+        return {"provider": label, "model": OPENAI_MODEL, "online": True}
     if ollama_available():
         return {"provider": "ollama", "model": OLLAMA_MODEL, "online": True}
-    if OPENAI_BASE and OPENAI_KEY:
-        return {"provider": "openai", "model": OPENAI_MODEL, "online": True}
     return {"provider": "mock", "model": "demo-engine", "online": False}

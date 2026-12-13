@@ -49,10 +49,11 @@
   function renderChat(root) {
     const backend = state.models;
     const tone = toneOf(state.temperature);
+    const names = { dashscope: "阿里云百炼", openai: "在线接口", ollama: "本机 Ollama" };
     const providerText =
       backend.backend_provider === "mock"
         ? "演示引擎（未接入真实模型）"
-        : `${backend.backend_provider} · ${backend.backend_model}`;
+        : `${names[backend.backend_provider] || backend.backend_provider} · ${backend.backend_model}`;
 
     root.innerHTML = `
       <div class="chat-layout">
@@ -289,11 +290,11 @@
       <div class="plaza-hint card">
         <div>
           <b>当前生效后端：</b>${esc(backend.backend_model)}（${esc(backend.backend_provider)}）
-          ${backend.backend_online ? "" : '· <span class="status-tag warn">未接入真实模型，回复来自演示引擎</span>'}
+          ${backend.backend_online ? '· <span class="status-tag">已配置，按次调用</span>' : '· <span class="status-tag warn">未接入真实模型，回复来自演示引擎</span>'}
         </div>
         <p class="muted" style="margin:8px 0 0">
-          模型广场展示平台规划的模型能力与适用场景。接入方式见 README：
-          本机 Ollama 或任意 OpenAI 兼容接口，配好环境变量即生效，无需改代码。
+          默认走阿里云百炼（DashScope）的免费额度，模型 ${esc(backend.backend_model)}；
+          额度用尽或网络不通时自动降级到演示引擎，每次调用实际由哪个后端完成，以「调用记录」里的后端字段为准。
         </p>
       </div>
       <div class="grid-3 mt-18">

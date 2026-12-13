@@ -577,3 +577,36 @@ def test_chat_feedback_and_log_visibility(client, student, admin, monkeypatch):
     # 管理员看到的是全量记录
     all_logs = client.get("/api/chat/logs?limit=100", headers=admin).json()
     assert any(item["id"] == log_id for item in all_logs["items"])
+
+
+# ---------------------------------------------------------------- 模型后端降级
+def test_chat_falls_back_to_demo_engine_when_key_invalid(client, student, monkeypatch):
+    """业务方使用阿里云百炼免费额度：密钥失效或额度耗尽时不能抛 500，必须降级。"""
+    from app import ai
+
+    monkeypatch.setattr(ai, "PROVIDER", "openai")
+    monkeypatch.setattr(ai, "OPENAI_BASE", "http://127.0.0.1:9/v1")  # 必然连不上
+    monkeypatch.setattr(ai, "OPENAI_KEY", "sk-invalid")
+    monkeypatch.setattr(ai, "OPENAI_MODEL", "qwen-plus")
+
+    resp = client.post("/api/chat", headers=student, json={"message": "降级测试"})
+    assert resp.status_code == 200
+    data = resp.json()
+    assert data["provider"] == "mock"
+    assert "百炼" in data["reply"]
+
+
+def test_model_backend_reports_dashscope_when_key_present(client, monkeypatch):
+    from app import ai
+
+    monkeypatch.setattr(ai, "PROVIDER", "auto")
+    monkeypatch.setattr(ai, "OPENAI_BASE", ai.DEFAULT_DASHSCOPE_BASE)
+    monkeypatch.setattr(ai, "OPENAI_KEY", "sk-test")
+    monkeypatch.setattr(ai, "OPENAI_MODEL", "qwen-turbo")
+
+    backend = ai.status()
+    assert backend == {"provider": "dashscope", "model": "qwen-turbo", "online": True}
+
+    listing = client.get("/api/chat/models", headers=auth(client, "student", "student123")).json()
+    assert listing["backend_provider"] == "dashscope"
+    assert listing["backend_model"] == "qwen-turbo"
