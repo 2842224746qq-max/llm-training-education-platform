@@ -23,6 +23,54 @@ const Auth = {
   },
 };
 
+
+/* FastAPI 的参数校验错误是数组，直接拼成一句人话，不然只有一个“参数校验失败” */
+const FIELD_LABELS = {
+  num_epochs: "训练轮数",
+  learning_rate: "学习率",
+  batch_size: "batch size",
+  grad_accum: "梯度累积",
+  lora_rank: "LoRA rank",
+  cutoff_len: "截断长度",
+  max_samples: "最多样本数",
+  name: "任务名称",
+  base_model: "基座模型",
+  dataset: "数据集",
+  template: "对话模板",
+  finetuning_type: "微调方式",
+  message: "提问内容",
+  max_tokens: "生成长度",
+  temperature: "创意度",
+  role: "角色",
+  content: "内容",
+  messages: "对话内容",
+  file: "文件",
+  tail: "日志行数",
+};
+
+function describeValidation(item) {
+  const field = Array.isArray(item.loc) ? item.loc[item.loc.length - 1] : "";
+  const label = FIELD_LABELS[field] || field || "参数";
+  const ctx = item.ctx || {};
+  if (item.type === "greater_than") return `${label}要大于 ${ctx.gt}`;
+  if (item.type === "greater_than_equal") return `${label}不能小于 ${ctx.ge}`;
+  if (item.type === "less_than_equal") return `${label}不能大于 ${ctx.le}`;
+  if (item.type === "string_too_short") return `${label}不能为空`;
+  if (item.type === "literal_error") return `${label}取值不在允许范围内`;
+  if (item.type === "missing") return `缺少${label}`;
+  return `${label}${item.msg || "取值不合法"}`;
+}
+
+function errorText(data, status) {
+  const detail = (data && (data.detail || data.message)) || "";
+  if (Array.isArray(detail)) {
+    const parts = detail.map(describeValidation);
+    return parts.length ? parts.join("；") : `请求参数不对（${status}）`;
+  }
+  if (typeof detail === "string" && detail) return detail;
+  return `请求失败（${status}）`;
+}
+
 async function request(path, { method = "GET", body, auth = true } = {}) {
   // FormData 由浏览器自己带 boundary，手动设置 Content-Type 反而会坏掉
   const isForm = body instanceof FormData;
@@ -45,8 +93,7 @@ async function request(path, { method = "GET", body, auth = true } = {}) {
   const text = await resp.text();
   const data = text ? JSON.parse(text) : null;
   if (!resp.ok) {
-    const detail = (data && (data.detail || data.message)) || `请求失败（${resp.status}）`;
-    throw new Error(typeof detail === "string" ? detail : "参数校验失败");
+    throw new Error(errorText(data, resp.status));
   }
   return data;
 }

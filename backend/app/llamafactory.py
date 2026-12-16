@@ -194,6 +194,35 @@ def disk_usage() -> dict:
     return _cached("disk", build, ttl=30)
 
 
+def kill_stray_servers() -> list[int]:
+    """清理残留的推理进程（平台重启后 pid 文件可能对不上），只动 api，不碰 train。"""
+    killed: list[int] = []
+    try:
+        entries = list(Path("/proc").iterdir())
+    except OSError:
+        return killed
+    for entry in entries:
+        if not entry.name.isdigit():
+            continue
+        try:
+            cmdline = (entry / "cmdline").read_bytes().replace(b"\x00", b" ").decode("utf-8", "replace")
+        except OSError:
+            continue
+        if "llamafactory" in cmdline and " api " in f" {cmdline} " and " train " not in f" {cmdline} ":
+            try:
+                os.killpg(os.getpgid(int(entry.name)), signal.SIGTERM)
+                killed.append(int(entry.name))
+            except OSError:
+                try:
+                    os.kill(int(entry.name), signal.SIGTERM)
+                    killed.append(int(entry.name))
+                except OSError:
+                    pass
+    if killed:
+        time.sleep(2)
+    return killed
+
+
 def running_training() -> list[int]:
     """正在跑的 llamafactory train 进程（按 cmdline 认，避免误杀别的 python）。"""
     pids: list[int] = []
@@ -707,8 +736,16 @@ def job_status(job) -> dict:
     }
 
 
+OOM_HINT = (
+    "显存不够（CUDA out of memory）：把 batch size 调小、截断长度降到 512 左右，"
+    "或改用 QLoRA（4bit）；训练前也要确认没有推理服务在占显存"
+)
+
+
 def error_message(log_path: str | Path) -> str:
     tail = read_log(log_path, 120)
+    if "out of memory" in tail.lower():
+        return OOM_HINT
     for line in reversed(tail.splitlines()):
         stripped = line.strip()
         if stripped.startswith(("ValueError:", "RuntimeError:", "ImportError:", "ModuleNotFoundError:", "TypeError:")):

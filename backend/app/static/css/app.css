@@ -1145,7 +1145,9 @@ table.data-table {
 .status-stopped { background: #f5f5f5; color: #8c8c8c; }
 .log-box {
   margin: 12px 0 0;
-  max-height: 300px;
+  height: 360px;
+  max-height: 360px;
+  overscroll-behavior: contain;
   overflow: auto;
   padding: 14px 16px;
   border-radius: var(--radius);

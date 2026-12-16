@@ -215,15 +215,44 @@
         </div>
         <div class="card-body" style="padding-top:10px">
           <div class="row-gap" style="gap:22px;margin-bottom:10px">
-            <span class="muted">最新 loss：<b>${metricsData.loss ?? "-"}</b></span>
-            <span class="muted">epoch：<b>${(metricsData.epoch || 0).toFixed(2)}</b></span>
-            <span class="muted">记录点：<b>${metricsData.points || 0}</b></span>
+            <span class="muted">最新 loss：<b id="detLoss">${metricsData.loss ?? "-"}</b></span>
+            <span class="muted">epoch：<b id="detEpoch">${(metricsData.epoch || 0).toFixed(2)}</b></span>
+            <span class="muted">记录点：<b id="detPoints">${metricsData.points || 0}</b></span>
             <span class="muted">日志：${esc(job.log_path || "")}</span>
           </div>
-          ${lossSvg(metricsData.series)}
+          <div id="lossChart">${lossSvg(metricsData.series)}</div>
           <pre class="log-box" id="logBox">${esc(job.log || "")}</pre>
+          <div class="row-between" style="margin-top:8px;align-items:center">
+            <span class="muted" id="logHint" style="font-size:12px">日志每 3 秒刷新，默认跟到最新一行</span>
+            <button class="btn btn-sm" id="logFollow">跳到最新</button>
+          </div>
         </div>
       </div>`;
+  }
+
+  /* 轮询时只改这几个节点：日志框一直跟到最新一行，曲线也不闪 */
+  function updateDetailInPlace() {
+    const job = state.detail;
+    if (!job) return;
+    const metricsData = job.metrics || { series: [] };
+    const set = (id, text) => {
+      const el = document.getElementById(id);
+      if (el) el.textContent = text;
+    };
+    set("detLoss", metricsData.loss ?? "-");
+    set("detEpoch", (metricsData.epoch || 0).toFixed(2));
+    set("detPoints", String(metricsData.points || 0));
+
+    const chart = document.getElementById("lossChart");
+    if (chart) chart.innerHTML = lossSvg(metricsData.series);
+
+    const box = document.getElementById("logBox");
+    if (box) {
+      const atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 24;
+      const follow = box.dataset.follow === "1" || atBottom;
+      box.textContent = job.log || "";
+      if (follow) box.scrollTop = box.scrollHeight;
+    }
   }
 
   function renderJobs(body) {
@@ -607,6 +636,26 @@
       };
     });
 
+    const logBox = body.querySelector("#logBox");
+    if (logBox) {
+      const hint = body.querySelector("#logHint");
+      const nearBottom = () => logBox.scrollHeight - logBox.scrollTop - logBox.clientHeight < 24;
+      logBox.dataset.follow = "1";
+      logBox.scrollTop = logBox.scrollHeight; // 打开就先跳到最新
+      logBox.onscroll = () => {
+        const bottom = nearBottom();
+        logBox.dataset.follow = bottom ? "1" : "";
+        if (hint) hint.textContent = bottom ? "日志每 3 秒刷新，默认跟到最新一行" : "已暂停跟随（滚到底部自动恢复）";
+      };
+      const followBtn = body.querySelector("#logFollow");
+      if (followBtn) {
+        followBtn.onclick = () => {
+          logBox.dataset.follow = "1";
+          logBox.scrollTo({ top: logBox.scrollHeight, behavior: "smooth" });
+        };
+      }
+    }
+
     const closeDetail = body.querySelector("[data-close-detail]");
     if (closeDetail) {
       closeDetail.onclick = () => {
@@ -622,12 +671,35 @@
       const bind = (id, key, parse = (v) => v) => {
         const input = body.querySelector(id);
         if (!input) return;
-        input.oninput = () => {
-          form[key] = parse(input.value);
+        const apply = () => {
+          const raw = input.value.trim();
+          if (parse === Number) {
+            const num = Number(raw);
+            // 输入到一半（清空 / 只打了个负号）不覆盖表单值，否则会变成 0 被后端判非法
+            if (raw === "" || Number.isNaN(num)) return;
+            form[key] = num;
+          } else {
+            form[key] = raw;
+          }
         };
-        input.onchange = () => {
-          form[key] = parse(input.value);
+        const clamp = () => {
+          const min = Number(input.min);
+          const max = Number(input.max);
+          const raw = input.value.trim();
+          const num = Number(raw);
+          if (raw === "" || Number.isNaN(num)) {
+            input.value = String(form[key]); // 空着就还原成上一个有效值
+            return;
+          }
+          let fixed = num;
+          if (input.min !== "" && fixed < min) fixed = min;
+          if (input.max !== "" && fixed > max) fixed = max;
+          if (fixed !== num) input.value = String(fixed);
+          form[key] = fixed;
         };
+        input.oninput = apply;
+        input.onchange = apply;
+        input.onblur = clamp;
       };
       bind("#fName", "name");
       bind("#fTemplate", "template");
@@ -652,7 +724,39 @@
         };
       }
 
+      const FIELDS = [
+        ["#fName", "任务名称"],
+        ["#fRank", "LoRA rank"],
+        ["#fCutoff", "截断长度"],
+        ["#fEpochs", "训练轮数"],
+        ["#fLr", "学习率"],
+        ["#fBatch", "batch size"],
+        ["#fAccum", "梯度累积"],
+        ["#fMaxSamples", "最多样本数"],
+      ];
+
       btnCreate.onclick = async () => {
+        const problems = [];
+        FIELDS.forEach(([selector, label]) => {
+          const el = body.querySelector(selector);
+          if (!el) return;
+          const raw = el.value.trim();
+          const num = Number(raw);
+          if (el.type !== "number") {
+            if (!raw) problems.push(`${label}不能为空`);
+            return;
+          }
+          if (raw === "" || Number.isNaN(num)) {
+            problems.push(`${label}不能为空`);
+            return;
+          }
+          if (el.min !== "" && num < Number(el.min)) problems.push(`${label}不能小于 ${el.min}`);
+          if (el.max !== "" && num > Number(el.max)) problems.push(`${label}不能大于 ${el.max}`);
+        });
+        if (problems.length) {
+          toast(problems[0]);
+          return;
+        }
         btnCreate.disabled = true;
         btnCreate.textContent = "提交中…";
         try {
@@ -801,9 +905,10 @@
         const signature = JSON.stringify(state.jobs.map((j) => [j.id, j.status, j.progress, j.loss, j.has_adapter]));
         if (state.detail) {
           const detail = await api.devJob(state.detail.id);
-          const logData = await api.devJobLog(state.detail.id, 160);
+          const logData = await api.devJobLog(state.detail.id, 200);
           state.detail.metrics = detail.metrics;
           state.detail.log = logData.log;
+          updateDetailInPlace();
         }
         if (signature !== state.jobsSignature) {
           state.jobsSignature = signature;

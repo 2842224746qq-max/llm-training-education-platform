@@ -199,8 +199,10 @@ def create_job(payload: TrainJobCreate, db: DB, user: Staff) -> dict:
     if payload.dataset not in dataset_names:
         raise HTTPException(status_code=400, detail=f"数据集 {payload.dataset} 不存在")
     _ensure_idle(db)
-    # 一块 4090 装不下「常驻本地模型 + 训练」，训练优先，先让它让出显存
+    # 一块 4090 装不下「常驻本地模型 + 训练」，训练优先：
+    # 先停本地模型、再清掉可能残留的推理进程（平台重启后 pid 文件可能对不上）
     local_llm.stop()
+    lf.kill_stray_servers()
 
     job = TrainingJob(
         user_id=user.id,
