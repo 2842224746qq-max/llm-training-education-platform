@@ -122,9 +122,11 @@ def list_models(user: CurrentUser) -> ModelList:
 def available_models(user: CurrentUser) -> dict:
     """当前网关实际可用的模型清单，供「模型自选」下拉框使用。"""
     items = ai.list_models()
+    backend = ai.status()
     return {
-        "default": ai.OPENAI_MODEL,
-        "provider": ai.status()["provider"],
+        # 默认选中当前真正在用的后端（本地模型起来时就是本地模型）
+        "default": backend["model"],
+        "provider": backend["provider"],
         "total": len(items),
         "items": items,
     }

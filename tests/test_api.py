@@ -836,7 +836,8 @@ def test_available_models_and_model_switch(client, student, monkeypatch):
     monkeypatch.setattr(ai, "list_models", lambda refresh=False: ["qwen-plus", "qwen-max"])
     listing = client.get("/api/chat/models/available", headers=student).json()
     assert listing["items"] == ["qwen-plus", "qwen-max"]
-    assert listing["default"] == ai.OPENAI_MODEL
+    # 默认选中项跟着「当前实际生效的后端」走：本地模型起来时是本地模型
+    assert listing["default"] == ai.status()["model"]
     assert client.get("/api/chat/models/available").status_code == 401
 
     captured = {}

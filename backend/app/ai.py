@@ -241,15 +241,42 @@ _MODELS_CACHE: dict[str, Any] = {"ts": 0.0, "ids": []}
 
 
 def list_models(refresh: bool = False) -> list[str]:
-    """当前可用的模型清单，供前端「模型自选」：本地模型在前，云端网关在后。"""
+    """「模型自选」清单：本地模型排第一，后面接云端网关实际可用的模型。
+
+    本地模型没加载出来（比如训练占着显卡）时，只列云端清单，学生照样能选。
+    """
+    items: list[str] = []
     local = local_llm.status()
     if local["enabled"] and local["up"]:
-        return [local["model"]]
+        items.append(local["model"])
+    for name in _cloud_models(refresh):
+        if name not in items:
+            items.append(name)
+    return items or [OPENAI_MODEL]
+
+
+# 网关里混着画图 / 语音 / 向量模型，文本调试的下拉框里挑出来只会让人困惑
+NON_TEXT_HINTS = (
+    "-image", "image-", "tts", "asr", "realtime", "embedding", "rerank",
+    "ocr", "livetranslate", "voice", "s2s", "wan", "video", "speech",
+)
+
+
+def _is_text_model(name: str) -> bool:
+    lowered = name.lower()
+    return not any(hint in lowered for hint in NON_TEXT_HINTS)
+
+
+def _cloud_models(refresh: bool = False) -> list[str]:
+    """阿里云百炼 / 兼容网关的模型清单，缓存 5 分钟；没配 Key 就返回空。
+
+    只保留文本类模型（画图 / 语音 / 向量这些在「视觉模型」「语音模型」页签里用）。
+    """
     if not (OPENAI_BASE and OPENAI_KEY):
-        return [OPENAI_MODEL]
+        return []
     now = time.time()
     if not refresh and _MODELS_CACHE["ids"] and now - _MODELS_CACHE["ts"] < 300:
-        return _MODELS_CACHE["ids"]  # type: ignore[return-value]
+        return list(_MODELS_CACHE["ids"])
 
     url = f"{OPENAI_BASE}/models"
     req = urllib.request.Request(url, method="GET")
@@ -258,12 +285,14 @@ def list_models(refresh: bool = False) -> list[str]:
         with urllib.request.urlopen(req, timeout=10) as resp:
             data = json.loads(resp.read().decode("utf-8"))
         ids = sorted(str(m.get("id")) for m in data.get("data", []) if m.get("id"))
+        text_ids = [i for i in ids if _is_text_model(i)]
+        ids = text_ids or ids
     except (urllib.error.URLError, TimeoutError, OSError, ValueError):
         return [OPENAI_MODEL]
 
     _MODELS_CACHE["ids"] = ids or [OPENAI_MODEL]
     _MODELS_CACHE["ts"] = now
-    return _MODELS_CACHE["ids"]  # type: ignore[return-value]
+    return list(_MODELS_CACHE["ids"])
 
 
 def _is_dashscope(base: str) -> bool:
