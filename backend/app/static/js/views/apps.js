@@ -1,4 +1,4 @@
-/* 视图：大模型应用 —— 文本调试 / 语音（ASR+TTS）/ 视觉 / 全模态 / 调用记录 */
+/* 视图：大模型应用 —— 文本模型 / 语音模型 / 视觉模型 / 全模态 / 调用记录 */
 (function () {
   const I = window.ICONS;
 
@@ -17,7 +17,7 @@
 
   const state = {
     tab: "text",
-    /* 文本调试 */
+    /* 文本模型 */
     temperature: 0.7,
     maxTokens: 512,
     system: DEFAULT_SYSTEM,
@@ -69,7 +69,7 @@
     state.models = [];
   }
 
-  /* ------------------------------------------------ 文本调试 */
+  /* ------------------------------------------------ 文本模型 */
   function bubble(role, content, meta) {
     const isUser = role === "user";
     return `
@@ -129,7 +129,7 @@
         <section class="chat-main card">
           <div class="chat-head">
             <div>
-              <h3>文本模型调试</h3>
+              <h3>文本模型</h3>
               <p class="muted">系统提示词 + 采样参数，看得见的差异</p>
             </div>
             <div class="head-tools">
@@ -732,7 +732,7 @@
                        .join("")}
                    </tbody>
                  </table>`
-              : '<div class="empty-state">还没有调用记录，先去文本调试问一个问题</div>'
+              : '<div class="empty-state">还没有调用记录，先去文本模型问一个问题</div>'
           }
         </div>
       </div>
@@ -768,7 +768,7 @@
 
   /* ------------------------------------------------ 骨架 */
   const TABS = [
-    ["text", "文本调试"],
+    ["text", "文本模型"],
     ["speech", "语音模型"],
     ["vision", "视觉模型"],
     ["omni", "全模态"],

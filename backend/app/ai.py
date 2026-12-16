@@ -255,7 +255,7 @@ def list_models(refresh: bool = False) -> list[str]:
     return items or [OPENAI_MODEL]
 
 
-# 网关里混着画图 / 语音 / 向量模型，文本调试的下拉框里挑出来只会让人困惑
+# 网关里混着画图 / 语音 / 向量模型，文本模型的下拉框里挑出来只会让人困惑
 NON_TEXT_HINTS = (
     "-image", "image-", "tts", "asr", "realtime", "embedding", "rerank",
     "ocr", "livetranslate", "voice", "s2s", "wan", "video", "speech",
