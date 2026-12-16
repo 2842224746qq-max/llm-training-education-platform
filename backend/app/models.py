@@ -229,3 +229,39 @@ class VoiceTask(Base):
     raw_json: Mapped[str] = mapped_column(Text, default="{}")
     created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+
+
+class TrainingJob(Base):
+    """一次微调任务：参数、进程号、日志与产物路径都落库，便于课后复盘。
+
+    真正的训练进程由 `app.llamafactory` 通过 llamafactory-cli 拉起，
+    这张表只保存「怎么跑的」和「跑成什么样」，重启服务不丢历史。
+    """
+
+    __tablename__ = "training_jobs"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    name: Mapped[str] = mapped_column(String(96), default="")
+    base_model: Mapped[str] = mapped_column(String(128), default="")
+    model_path: Mapped[str] = mapped_column(String(512), default="")
+    dataset: Mapped[str] = mapped_column(String(128), default="")
+    template: Mapped[str] = mapped_column(String(64), default="default")
+    finetuning_type: Mapped[str] = mapped_column(String(16), default="lora")  # lora / qlora
+    quantization_bit: Mapped[int] = mapped_column(Integer, default=0)
+    lora_rank: Mapped[int] = mapped_column(Integer, default=8)
+    cutoff_len: Mapped[int] = mapped_column(Integer, default=1024)
+    batch_size: Mapped[int] = mapped_column(Integer, default=1)
+    grad_accum: Mapped[int] = mapped_column(Integer, default=8)
+    learning_rate: Mapped[float] = mapped_column(default=1e-4)
+    num_epochs: Mapped[float] = mapped_column(default=3.0)
+    max_samples: Mapped[int] = mapped_column(Integer, default=0)
+    status: Mapped[str] = mapped_column(String(16), default="starting", index=True)
+    pid: Mapped[int] = mapped_column(Integer, default=0)
+    run_dir: Mapped[str] = mapped_column(String(512), default="")
+    log_path: Mapped[str] = mapped_column(String(512), default="")
+    output_dir: Mapped[str] = mapped_column(String(512), default="")
+    message: Mapped[str] = mapped_column(String(512), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+    started_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)

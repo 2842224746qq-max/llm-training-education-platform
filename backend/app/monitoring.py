@@ -94,7 +94,9 @@ def history(points: int = 30) -> dict[str, list]:
 def storage() -> dict[str, float]:
     usage = shutil.disk_usage(str(BASE_DIR))
     total_gb = usage.total / 1024**3
-    used_gb = usage.used / 1024**3
+    # ext4/overlay 会给 root 预留 5% 块，disk_usage.used 不含预留部分，
+    # 仪表盘上「已用 + 剩余 = 总量」更符合直觉，所以用 total - free 算已用
+    used_gb = (usage.total - usage.free) / 1024**3
     free_gb = usage.free / 1024**3
     percent = round(used_gb / total_gb * 100, 1) if total_gb else 0.0
     return {

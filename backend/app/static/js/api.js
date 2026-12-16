@@ -137,6 +137,28 @@ const api = {
   mediaStatus: () => request("/api/multimodal/status"),
   vision: (body) => request("/api/multimodal/vision", { method: "POST", body }),
   omni: (body) => request("/api/multimodal/omni", { method: "POST", body }),
+
+  /* 大模型开发平台（LLaMA Factory） */
+  devOverview: () => request("/api/dev/overview"),
+  devDatasets: () => request("/api/dev/datasets"),
+  devUploadDataset: (file, name) => {
+    const form = new FormData();
+    form.append("file", file);
+    form.append("name", name || "");
+    return request("/api/dev/datasets", { method: "POST", body: form });
+  },
+  devModels: () => request("/api/dev/models"),
+  devJobs: (params = {}) => request(`/api/dev/jobs?${new URLSearchParams(params)}`),
+  devJob: (id) => request(`/api/dev/jobs/${id}`),
+  devJobLog: (id, tail = 200) => request(`/api/dev/jobs/${id}/log?tail=${tail}`),
+  createTrainJob: (body) => request("/api/dev/jobs", { method: "POST", body }),
+  stopTrainJob: (id) => request(`/api/dev/jobs/${id}/stop`, { method: "POST" }),
+  deleteTrainJob: (id) => request(`/api/dev/jobs/${id}`, { method: "DELETE" }),
+  devServe: () => request("/api/dev/serve"),
+  startServe: (id) => request(`/api/dev/serve/${id}`, { method: "POST" }),
+  stopServe: () => request("/api/dev/serve/stop", { method: "POST" }),
+  devServeLog: (tail = 120) => request(`/api/dev/serve/log?tail=${tail}`),
+  devChat: (body) => request("/api/dev/chat", { method: "POST", body }),
 };
 
 /* ---------- 通用 UI 工具 ---------- */

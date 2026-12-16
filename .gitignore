@@ -7,9 +7,20 @@ venv/
 .ruff_cache/
 *.db
 *.sqlite3
-data/
 .env
 .DS_Store
 Thumbs.db
 .idea/
 .vscode/
+
+# 本地临时目录（数据上传、语音素材等运行时文件）
+/data/
+/backend/data/
+# 训练与推理运行产物：每个任务一个 runs/job-<id>/
+/runs/
+*.log
+
+# 第三方源码入库，但它的虚拟环境、缓存与训练产物不入库
+third_party/llamafactory/llamaboard_cache/
+third_party/llamafactory/saves/
+third_party/llamafactory/.env.local

@@ -17,6 +17,7 @@ from .routers import (
     multimodal,
     resources,
     system,
+    train,
     users,
     voice,
 )
@@ -58,6 +59,7 @@ def create_app(db_url: str | None = None, seed: bool = True) -> FastAPI:
     app.include_router(files.router)
     app.include_router(voice.router)
     app.include_router(multimodal.router)
+    app.include_router(train.router)
 
     @app.get("/api/health", tags=["系统监控"])
     def health() -> dict:

@@ -1,0 +1,10 @@
+# 统一用 LF，避免 Windows 编辑器把整份文件变成“全改”
+* text=auto eol=lf
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.wav binary
+*.mp3 binary
+*.pdf binary
+third_party/** linguist-vendored

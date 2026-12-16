@@ -341,3 +341,34 @@ class MediaReply(BaseModel):
     provider: str
     latency_ms: int
     message: str = ""
+
+
+# ---------------------------- 大模型开发平台（LLaMA Factory） ----------------------------
+
+
+class TrainJobCreate(BaseModel):
+    """新建一个 LoRA / QLoRA 微调任务；参数默认值按 4090 上跑 1~7B 模型给。"""
+
+    name: str = Field(min_length=1, max_length=96)
+    base_model: str = Field(min_length=1)  # 基座模型目录（绝对路径）
+    dataset: str = Field(min_length=1)
+    template: str = "default"
+    finetuning_type: Literal["lora", "qlora"] = "lora"
+    lora_rank: int = Field(default=8, ge=1, le=128)
+    cutoff_len: int = Field(default=1024, ge=128, le=8192)
+    batch_size: int = Field(default=1, ge=1, le=32)
+    grad_accum: int = Field(default=8, ge=1, le=128)
+    learning_rate: float = Field(default=1e-4, gt=0, le=1e-2)
+    num_epochs: float = Field(default=3.0, gt=0, le=20)
+    max_samples: int = Field(default=0, ge=0)
+
+
+class TrainMessage(BaseModel):
+    role: Literal["system", "user", "assistant"]
+    content: str
+
+
+class TrainChatRequest(BaseModel):
+    messages: list[TrainMessage] = Field(min_length=1)
+    temperature: float = Field(default=0.7, ge=0.0, le=2.0)
+    max_tokens: int = Field(default=512, ge=16, le=4096)
