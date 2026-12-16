@@ -32,6 +32,7 @@ from typing import Any
 from .config import (
     LF_CLI,
     LF_HOME,
+    LF_VENV,
     LF_MODEL_DIRS,
     LF_MODEL_PRESETS,
     LF_RUNS_DIR,
@@ -99,13 +100,31 @@ def home_ready() -> bool:
     return (LF_HOME / "src" / "llamafactory").exists() and Path(LF_CLI).exists()
 
 
+# 入库时写下的上游版本标记（third_party/llamafactory/.upstream），
+# 因为第三方源码目录里的 .git 被删掉了，不能再用 git describe
+UPSTREAM_FILE = LF_HOME / ".upstream"
+
+
 def version() -> str:
-    """LLaMA Factory 版本：从 git 描述里取，取不到就退回 pyproject。"""
+    """LLaMA Factory 版本：优先读入库时记录的上游版本，其次查包元数据。"""
 
     def build() -> str:
-        code, out = _run(["git", "-C", str(LF_HOME), "describe", "--tags", "--always"], timeout=8)
+        try:
+            text = UPSTREAM_FILE.read_text(encoding="utf-8").strip()
+            if text:
+                return text.splitlines()[0]
+        except OSError:
+            pass
+        code, out = _run(
+            [
+                str(LF_VENV / "bin" / "python"),
+                "-c",
+                "import importlib.metadata as m; print(m.version('llamafactory'))",
+            ],
+            timeout=20,
+        )
         if code == 0 and out.strip():
-            return out.strip().splitlines()[0]
+            return out.strip().splitlines()[-1]
         return "unknown"
 
     return _cached("version", build, ttl=600)
