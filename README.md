@@ -57,6 +57,10 @@ uv run uvicorn app.main:create_app --factory --app-dir backend --reload --port 8
 打开 <http://127.0.0.1:8000> 会自动跳转登录页；接口文档在 <http://127.0.0.1:8000/docs>。
 服务器部署走 `bash deploy/install.sh`（见「部署到 GPU 服务器」），默认监听 7860。
 
+> 「大模型开发平台」需要 `third_party/llamafactory/.venv`（`deploy/install.sh` 会建；手工建是
+> `uv venv --python 3.11 third_party/llamafactory/.venv && uv pip install -e third_party/llamafactory`）。
+> 没建之前这一页会显示「LLaMA Factory 未接入」，其它页面不受影响。
+
 ### 演示账号
 
 | 账号    | 密码       | 角色                                       |
