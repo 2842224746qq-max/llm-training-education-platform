@@ -42,6 +42,11 @@ LLaMA Factory 的命令行（`llamafactory-cli train / api`）。把源码随项
 评测、LlamaBoard WebUI、Ray / DeepSpeed / vLLM / SGLang 后端、多模态训练。
 原因是一块 24G 的 4090 跑不动，教学上也用不到。
 
+### 版本标记
+
+`third_party/llamafactory/.upstream` 一行记着上游版本，平台的「数据与基座」页会读它显示版本
+（源码目录里的 `.git` 已删除，不能再用 `git describe`）。升级源码时记得同步改这一行。
+
 ### 升级方式
 
 ```bash
