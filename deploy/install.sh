@@ -19,9 +19,8 @@ if [ ! -x "$PROJECT/.venv/bin/python" ]; then
   echo "== 创建平台 venv"
   "$UV" venv --python 3.11 "$PROJECT/.venv"
 fi
-echo "== 安装平台依赖"
-cd "$PROJECT" && "$UV" pip install --python "$PROJECT/.venv/bin/python" -e . --no-deps >/dev/null 2>&1 || true
-"$UV" sync --quiet
+echo "== 安装平台依赖（pyproject 里是 package = false，用 sync 而不是 pip install -e）"
+cd "$PROJECT" && "$UV" sync --quiet
 
 # ---------- 2. LLaMA Factory 的虚拟环境 ----------
 LF="$PROJECT/third_party/llamafactory"

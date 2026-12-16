@@ -1,7 +1,9 @@
-# 大模型教学平台（后端接口 + 简易前端）
+# 大模型教学平台（大模型应用 · 开发平台 · 课堂 · 竞赛）
 
-面向院校人工智能教学的平台原型，覆盖 **大模型应用、用户管理、竞赛报名、课程平台** 四条主线，
-后端使用 FastAPI 提供接口，前端为原生 HTML/CSS/JS 单页应用，依赖与运行环境由 **uv** 统一管理。
+面向院校人工智能教学的平台原型，覆盖 **大模型应用、大模型开发平台、用户管理、竞赛报名、课程平台**
+五条主线：既能体验文本 / 语音 / 视觉 / 全模态模型，也能在「大模型开发平台」里选基座模型、
+配 LoRA 参数、一键微调并加载适配器对话。后端 FastAPI 提供接口，前端为原生 HTML/CSS/JS 单页应用，
+依赖与运行环境由 **uv** 统一管理。
 
 界面参照《整体架构与功能说明》的产品域划分：顶部导航为大模型应用 / 大模型开发平台 / 课堂平台 /
 竞赛报名系统 / 管理系统，管理系统下设系统健康监控、用户管理、资源分配。
@@ -13,6 +15,7 @@
 | 运行时 / 依赖 | [uv](https://docs.astral.sh/uv/) + Python 3.11+               |
 | 后端          | FastAPI、SQLAlchemy 2.0、SQLite、PyJWT                        |
 | 前端          | 原生 HTML / CSS / JavaScript（无构建步骤），SVG 手绘图表      |
+| 训练 / 推理   | LLaMA Factory（源码入库，Apache-2.0）+ transformers 后端       |
 | 存储          | 阿里云 OSS（oss2），未配置时落本地                            |
 | 语音          | 讯飞录音文件转写（标准版）+ 在线语音合成（流式版，WebSocket） |
 | 测试          | pytest + httpx（FastAPI TestClient）                          |
@@ -22,21 +25,23 @@
 ```
 backend/app/
   main.py            # 应用组装（create_app 工厂）
-  config.py          # 数据库、密钥、在线窗口配置
+  config.py          # 数据库、密钥、在线窗口、LLaMA Factory 与本地模型配置
   db.py models.py    # SQLAlchemy 基类、数据模型
   security.py        # PBKDF2 口令散列 + JWT
   deps.py            # 依赖注入：当前用户、角色校验
   monitoring.py      # CPU / GPU / 存储采集
   seed.py            # 初始账号、课程、赛事、资源
-  ai.py              # 文本模型出口：百炼（OpenAI 兼容）/ Ollama / 演示引擎
+  ai.py              # 文本模型出口：本地模型 → 百炼 → Ollama → 演示引擎
+  local_llm.py       # 本地大模型常驻服务（llamafactory-cli api，回环 8861）
+  llamafactory.py    # LLaMA Factory 适配层：数据集 / 基座模型 / 训练调度 / 适配器推理
   multimodal.py      # 视觉（qwen3-vl）与全模态（qwen3-omni）
   voice.py           # 讯飞录音文件转写（ASR 标准版）
   tts.py             # 语音合成：百炼 qwen3-tts-flash（默认）/ 讯飞在线合成 + 音色库
   storage.py         # 文件存储：阿里云 OSS，未配置时落本地
   routers/           # auth / users / system / resources / courses / competitions
-                     # chat / files / voice / multimodal
-  static/            # 单页前端（index.html、login.html、css、js）
-tests/test_api.py    # 接口测试
+                     # chat / files / voice / multimodal / train（大模型开发平台）
+  static/            # 单页前端（index.html、login.html、css、js；views/dev.js 是开发平台页）
+tests/               # 接口测试：test_api / test_train（开发平台）/ test_local_llm（后端选路）
 third_party/         # 第三方代码（LLaMA Factory 源码，来源与许可证见 third_party/README.md）
 deploy/              # 部署模板：platform.env.example / llm-platform.supervisor.conf / install.sh
 runs/                # 运行时产物：每个训练任务一个 job-<id>/（日志 + LoRA 适配器）
@@ -50,6 +55,7 @@ uv run uvicorn app.main:create_app --factory --app-dir backend --reload --port 8
 ```
 
 打开 <http://127.0.0.1:8000> 会自动跳转登录页；接口文档在 <http://127.0.0.1:8000/docs>。
+服务器部署走 `bash deploy/install.sh`（见「部署到 GPU 服务器」），默认监听 7860。
 
 ### 演示账号
 
@@ -66,6 +72,9 @@ uv run uvicorn app.main:create_app --factory --app-dir backend --reload --port 8
 ```bash
 uv run pytest
 ```
+
+71 项用例全部离线：`tests/conftest.py` 会把云端 Key、Ollama、本地模型统一关掉，
+跑测试不会占 GPU，也不会对外发请求。
 
 ## 接口一览
 
@@ -115,17 +124,32 @@ uv run pytest
 | GET    | `/api/multimodal/status`           | 视觉 / 全模态的模型与配置状态                         |
 | POST   | `/api/multimodal/vision`           | 图片理解（`file_key` 或 `media_url`）                 |
 | POST   | `/api/multimodal/omni`             | 全模态：图片 / 音频 / 视频 + 文本                     |
+| GET    | `/api/dev/overview`                | 开发平台概览：LLaMA Factory 版本、显存、磁盘、任务、推理与本地模型状态 |
+| GET    | `/api/dev/datasets`                | 数据集清单（`data/dataset_info.json` 与行数）          |
+| POST   | `/api/dev/datasets`                | 上传 alpaca 格式数据集并登记（教师 / 管理员）          |
+| GET    | `/api/dev/models`                  | 可选基座模型（预置清单，可开全盘扫描）                 |
+| GET    | `/api/dev/jobs`                    | 训练任务列表（实时状态、进度、loss）                   |
+| POST   | `/api/dev/jobs`                    | 新建并立即开训（教师 / 管理员）                        |
+| GET    | `/api/dev/jobs/{id}`               | 任务详情 + loss 序列                                   |
+| GET    | `/api/dev/jobs/{id}/log`           | 训练日志尾部（`?tail=20..2000`）                       |
+| POST   | `/api/dev/jobs/{id}/stop`          | 停止训练（按进程组回收）                               |
+| DELETE | `/api/dev/jobs/{id}`               | 删除任务记录（进程结束后）                             |
+| GET    | `/api/dev/serve`                   | 适配器推理服务状态                                     |
+| POST   | `/api/dev/serve/{job_id}`          | 用已完成任务的 LoRA 适配器起推理服务                   |
+| POST   | `/api/dev/serve/stop`              | 停掉适配器推理服务                                     |
+| GET    | `/api/dev/serve/log`               | 适配器推理服务日志                                     |
+| POST   | `/api/dev/chat`                    | 与微调后的模型对话（转发到本机 OpenAI 兼容接口）       |
 
 ## 模型体验的四个模块
 
 | 模块     | 后端                                                                     | 说明                                                                         |
 | -------- | ------------------------------------------------------------------------ | ---------------------------------------------------------------------------- |
-| 文本模型 | 阿里云百炼（OpenAI 兼容）                                                | 系统提示词 + 温度 + 生成长度 + 模型自选（清单来自网关），带 token 用量与耗时 |
+| 文本模型 | **本地模型**（Qwen2.5-3B-Instruct，服务器 4090）；不可用时降级百炼 / Ollama | 系统提示词 + 温度 + 生成长度 + 模型自选（本地模型 + 网关清单），带 token 用量与耗时 |
 | 语音模型 | ASR：讯飞录音文件转写（标准版）；TTS：百炼 `qwen3-tts-flash`（可切讯飞） | 上传音频→异步转写→取回文本；文本→wav，音色库可选，支持自定义音色名           |
 | 视觉模型 | 百炼 `qwen3-vl-plus`                                                     | 图片先落 OSS，再以 URL 交给模型                                              |
 | 全模态   | 百炼 `qwen3-omni-flash`                                                  | 图片 / 音频 / 视频 + 文本统一输入                                            |
 
-四者共用同一把百炼 Key；讯飞的 ASR 与 TTS 各需一对凭证（见下）。
+语音 / 视觉 / 全模态共用同一把百炼 Key（本地模型不依赖它）；讯飞的 ASR 与 TTS 各需一对凭证（见下）。
 
 ## 文件走向：OSS 中转
 
@@ -158,9 +182,19 @@ cp backend/.env.example backend/.env     # 该文件已被 .gitignore 忽略
 | `PLATFORM_TTS_PROVIDER`                                         | `auto`（默认：讯飞配齐用讯飞，否则百炼）/ `dashscope` / `xfyun`                      |
 | `PLATFORM_TTS_MODEL`                                            | 百炼合成模型，默认 `qwen3-tts-flash`                                                 |
 | `PLATFORM_XFYUN_API_KEY`                                        | 仅当讯飞也开通了 TTS 时才需要，与 APISecret 一起                                     |
+| `PLATFORM_LOCAL_ENABLED`                                        | 是否启用本地模型，默认 `1`                                                           |
+| `PLATFORM_LOCAL_MODEL`                                          | 本地基座模型路径，默认 `/model/ModelScope/Qwen/Qwen2.5-3B-Instruct`                   |
+| `PLATFORM_LOCAL_MODEL_NAME` / `_TEMPLATE`                       | 模型对外名字与对话模板（默认 `qwen2.5-3b-instruct` / `qwen`）                         |
+| `PLATFORM_LOCAL_PORT`                                           | 本地模型服务回环端口，默认 8861                                                       |
+| `PLATFORM_LLM_PROVIDER`                                         | `auto`（默认：本地模型→百炼→Ollama→演示引擎）/ `local` / `openai` / `ollama` / `mock` |
+| `PLATFORM_LF_HOME` / `_VENV` / `_RUNS`                          | LLaMA Factory 源码、venv 与运行目录，默认都在项目内                                   |
+| `PLATFORM_LF_MODEL_PRESETS`                                     | 界面上可选的基座模型（逗号分隔），默认 6 个                                           |
+| `PLATFORM_LF_SCAN_MODELS`                                       | 设成 `1` 才全盘扫描模型盘（默认只给预置清单）                                          |
+| `PLATFORM_LF_SERVE_PORT`                                        | 适配器推理回环端口，默认 8860                                                         |
 
-**缺配置时的行为**：不报 500。文本模型降级到内置演示引擎（把调用链路摊开给学生看，
-不编造答案）；语音返回 `status=unconfigured` 并说明缺哪个变量；文件退回本地存储。
+**缺配置时的行为**：不报 500。文本模型按「本地模型 → 百炼 → Ollama → 内置演示引擎」依次降级，
+全都没有时用演示引擎把调用链路摊开给学生看（不编造答案）；语音返回 `status=unconfigured`
+并说明缺哪个变量；文件退回本地存储。
 界面上每个模块都标着当前实际后端，`/api/chat/logs` 与 `/api/voice/tasks` 里能看到每次调用走的是谁。
 
 **音色库**：百炼内置 Cherry / Serena / Ethan / Chelsie / Dylan（北京话）/ Jada（吴语）/
@@ -186,14 +220,16 @@ TTS 默认复用百炼的 Key；讯飞三件套填齐后 `auto` 会自动优先�
 - **平台管理员**：账号治理、算力分配、队伍资格审核；管理流程不包含专家评分权。
 - **教师**：查看关联队伍，无校审权、无作品提交权。
 - **学生**：报名建队、队长管理本队成员、校审通过后提交作品；只能看到本人 / 本队的队伍与提交记录。
+- **开发平台**：学生可查看训练任务、进度与日志，可用微调后的模型对话；新建 / 停止 / 删除训练任务
+  与上传数据集需要教师或管理员，且只能操作自己创建的任务（管理员不限）。
 - 判断顺序：账号有效 → 角色 → 关系（本校 / 本队 / 本课程）→ 状态与时间 → 配额。
 
 ## 分支说明
 
-| 分支                              | 内容                                                                                                                                                                            |
-| --------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `main`                            | 后端接口 + 简易前端（登录、导航、接口直连的列表页）                                                                                                                             |
-| `feature/user-competition-course` | 完整界面：用户管理系统（增删改查 / 分页 / 筛选）、竞赛平台（报名、组队、校审、提交）、课堂平台（学历 / 方向筛选、搜索、课程详情）、系统健康监控（CPU / GPU 曲线、仪表盘、存储） |
+| 分支                              | 内容                                                                                        |
+| --------------------------------- | ------------------------------------------------------------------------------------------- |
+| `main`                            | 当前开发主线：完整界面（用户管理、竞赛、课堂、系统监控）+ 大模型开发平台（LLaMA Factory 接入） |
+| `feature/user-competition-course` | 早期做用户管理 / 竞赛 / 课堂界面的分支，已并入 `main`，仅为追溯保留                          |
 
 ## 本地大模型（默认对话后端）
 
@@ -228,15 +264,16 @@ TTS 默认复用百炼的 Key；讯飞三件套填齐后 `auto` 会自动优先�
             平台转发 /v1/chat/completions，浏览器不直连模型服务
 ```
 
-一块 4090 同时只能干一件事，因此**训练与推理服务互斥**：有任务在跑时再提交会返回 409，
-推理服务没停也不能开新训练。任务记录落 `training_jobs` 表，重启服务不丢历史。
+一块 4090 同时只能干一件事，因此**训练、适配器推理、本地对话模型三者互斥**：有任务在跑时再提交
+训练会返回 409；开训或起适配器推理前会先停掉本地对话模型并清理残留的推理进程，把显存腾出来。
+任务记录落 `training_jobs` 表，重启服务不丢历史。
 
 | 接口                              | 方法   | 说明                                                  |
 | --------------------------------- | ------ | ----------------------------------------------------- |
 | `/api/dev/overview`               | GET    | LLaMA Factory 版本/路径、显存、磁盘、任务与推理服务状态 |
 | `/api/dev/datasets`               | GET    | `data/dataset_info.json` 里的数据集与行数              |
 | `/api/dev/datasets`               | POST   | 上传 alpaca 格式数据集并登记（教师 / 管理员）          |
-| `/api/dev/models`                 | GET    | 扫描模型盘，按「像不像对话基座」排序并给出 template     |
+| `/api/dev/models`                 | GET    | 可选基座模型：默认 6 个预置项（`PLATFORM_LF_MODEL_PRESETS`），并给出 template |
 | `/api/dev/jobs`                   | GET    | 任务列表（含实时状态、进度、loss）                     |
 | `/api/dev/jobs`                   | POST   | 新建并立即开训（教师 / 管理员）                        |
 | `/api/dev/jobs/{id}`              | GET    | 任务详情 + loss 序列                                   |
@@ -251,14 +288,31 @@ TTS 默认复用百炼的 Key；讯飞三件套填齐后 `auto` 会自动优先�
 
 **权限**：学生可查看任务、进度与日志，可用微调后的模型对话；新建 / 停止 / 删除任务需要教师或管理员。
 
+**参数范围**（超出会返回 422，并在界面上指出是哪一项）：
+
+| 参数 | 范围 | 默认 |
+| --- | --- | --- |
+| 训练轮数 `num_epochs` | > 0 且 ≤ 20 | 3 |
+| 学习率 `learning_rate` | > 0 且 ≤ 0.01 | 1e-4 |
+| batch size | 1–32 | 1 |
+| 梯度累积 `grad_accum` | 1–128 | 8 |
+| 截断长度 `cutoff_len` | 128–8192 | 1024 |
+| LoRA rank | 1–128 | 8 |
+| 最多样本数 `max_samples` | ≥ 0（0 = 全量） | 0 |
+| 问答 `temperature` / `max_tokens` | 0–2 / 16–4096 | 0.7 / 512 |
+| 日志 `tail` | 20–2000 行 | 200 |
+
 **环境踩坑记录**（这台机器上实测）：
 
 1. `torch` 与 `torchvision` 必须成对安装，否则报 `operator torchvision::nms does not exist`。
-2. 镜像里预装的 `ktransformers`（以及 `*-kt` 系列包）要求同一 venv **不能存在**上游
-   `transformers`，与 LLaMA Factory 常规训练互斥；`gptqmodel`/`hqq`/`torchao` 又会和
-   `transformers 5.x` 抢版本。因此单独建了干净的 `.venv2` 专门跑训练与推理，
-   旧的 `.venv` 保留给需要量化/kt 的实验。
+2. `ktransformers`（以及 `*-kt` 系列包）要求同一 venv **不能存在**上游 `transformers`，
+   与 LLaMA Factory 常规训练互斥；`gptqmodel` / `hqq` / `torchao` 又会和 `transformers 5.x`
+   抢版本。所以 `third_party/llamafactory/.venv` 里只装 LLaMA Factory 官方主依赖
+   （torch 2.15 + torchvision 0.29.2 + transformers 5.24.1 + peft 0.18.1），
+   量化 / kt 这类实验另开环境，不要往这个 venv 里叠。
 3. 训练命令要 `cd` 到 LLaMA Factory 目录再跑，它按仓库内的 `data/` 找数据集。
+4. 显存不够时（OOM）日志里的原始报错看不出该改什么，平台会把它翻成
+   「调小 batch size / 把截断长度降到 512 / 改用 QLoRA」。
 
 ### 只用了 LLaMA Factory 的一小部分能力
 
@@ -288,9 +342,9 @@ bash deploy/install.sh
 （`third_party/llamafactory/.venv`）、生成 `backend/.env`、把
 `deploy/llm-platform.supervisor.conf` 写进 `/etc/supervisor/conf.d/` 并拉起服务。
 
-- 服务地址：<http://<服务器IP>:7860>（这台实例只对外放了 7860/8888；7860 原先被
-  Stable Diffusion WebUI 占用，已停掉并把 `/start.d/sd.sh` 改名为 `sd.sh.disabled`，
-  要用回绘画应用改回来并换端口即可）。
+- 服务地址：<http://<服务器IP>:7860>（这台实例对外只放开了 7860 / 8888，所以平台占用 7860；
+  原先的 Stable Diffusion WebUI 已停用并连同它的 conda 环境一起删除、`/start.d/sd.sh`
+  改名为 `sd.sh.disabled`，平台不需要它）。
 - 全部配置集中在 `deploy/platform.env.example`（复制为 `backend/.env`），
   路径默认相对项目根目录，整个项目拷到别的机器不用改。
 - 训练产物与日志：`runs/job-<id>/`；适配器推理回环端口 8860；本地模型回环端口 8861。
