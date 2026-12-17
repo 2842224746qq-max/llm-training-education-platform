@@ -26,6 +26,7 @@ def seed_all(db: Session) -> None:
     if db.scalar(select(func.count()).select_from(Resource)) == 0:
         _seed_resources(db)
     db.commit()
+    seed_teaching(db)
 
 
 def _seed_users(db: Session) -> None:
@@ -324,3 +325,83 @@ def _seed_resources(db: Session) -> None:
             Resource(name="Storage", type="storage", total=467.89, unit="GB"),
         ]
     )
+
+
+def seed_teaching(db) -> None:
+    """教学智能体的最小样例：两个班、一位教师、几名学生、两场考试、三道编程题。
+
+    只在表为空时写入，避免覆盖教师后来造的数据。
+    """
+    from .models import (
+        ClassMember,
+        CodeProblem,
+        CourseOffering,
+        Exam,
+        TeachingClass,
+        User,
+    )
+
+    if db.query(TeachingClass).count():
+        return
+    teacher = db.query(User).filter(User.username == "teacher").first()
+    admin = db.query(User).filter(User.username == "admin").first()
+    students = db.query(User).filter(User.role == "student").all()
+    courses = db.query(Course).order_by(Course.id).all()
+    if not (teacher and courses):
+        return
+
+    klass_a = TeachingClass(name="人工智能2301", grade="2023级", school_year="2026-2027")
+    klass_b = TeachingClass(name="人工智能2302", grade="2023级", school_year="2026-2027")
+    db.add_all([klass_a, klass_b])
+    db.flush()
+    for student in students[:6]:
+        db.add(ClassMember(class_id=klass_a.id, user_id=student.id))
+    for student in students[6:]:
+        db.add(ClassMember(class_id=klass_b.id, user_id=student.id))
+    if admin:
+        db.add(ClassMember(class_id=klass_a.id, user_id=admin.id))
+
+    offering_a = CourseOffering(teacher_id=teacher.id, class_id=klass_a.id, course_id=courses[0].id)
+    offering_b = CourseOffering(teacher_id=teacher.id, class_id=klass_b.id, course_id=courses[0].id)
+    db.add_all([offering_a, offering_b])
+    db.flush()
+
+    scope = "第 1-6 章：提示词工程、RAG 流程、微调数据准备"
+    db.add_all(
+        [
+            Exam(offering_id=offering_a.id, title=f"{courses[0].title} 期末考试",
+                 exam_at=datetime(2027, 1, 12, 9, 0), place="实训楼 A301", scope=scope),
+            Exam(offering_id=offering_b.id, title=f"{courses[0].title} 期末考试",
+                 exam_at=datetime(2027, 1, 13, 14, 0), place="实训楼 A302", scope=scope),
+        ]
+    )
+
+    db.add_all(
+        [
+            CodeProblem(
+                title="求 1 到 n 的平方和",
+                description="读入一个整数 n，输出 1^2+2^2+...+n^2 的结果。",
+                difficulty="入门",
+                template="n = int(input())\n# 在这里写你的代码\n",
+                stdin="4\n",
+                expected="30",
+            ),
+            CodeProblem(
+                title="统计单词出现次数",
+                description="读入一行英文句子，输出出现次数最多的单词及次数（并列时取字典序较小的）。",
+                difficulty="简单",
+                template="line = input().strip()\n",
+                stdin="the quick the lazy the dog\n",
+                expected="the 3",
+            ),
+            CodeProblem(
+                title="列表去重并排序",
+                description="读入一行用逗号分隔的整数，输出去重后从小到大的结果，用空格分隔。",
+                difficulty="中等",
+                template="nums = [int(x) for x in input().split(',')]\n",
+                stdin="3,1,3,2,2\n",
+                expected="1 2 3",
+            ),
+        ]
+    )
+    db.commit()

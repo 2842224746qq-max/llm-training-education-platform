@@ -82,3 +82,9 @@ LOCAL_LLM_TEMPLATE = os.getenv("PLATFORM_LOCAL_TEMPLATE", "qwen")
 LOCAL_LLM_PORT = int(os.getenv("PLATFORM_LOCAL_PORT", "8861"))
 # 本地模型加载要十几秒，首次对话没加载完时先降级到云端/演示引擎
 LOCAL_LLM_WAIT = float(os.getenv("PLATFORM_LOCAL_WAIT", "0"))
+
+# ---------------------------- 在线编程（代码跑在 Docker 沙箱里） ----------------------------
+# 沙箱服务在没有 GPU 的机器上，平台通过本机 SSH 隧道访问（supervisor 的 code-tunnel）
+SANDBOX_URL = os.getenv("PLATFORM_SANDBOX_URL", "http://127.0.0.1:8901").rstrip("/")
+SANDBOX_TOKEN = os.getenv("PLATFORM_SANDBOX_TOKEN", "")
+SANDBOX_TIMEOUT = int(os.getenv("PLATFORM_SANDBOX_TIMEOUT", "10"))

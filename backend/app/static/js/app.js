@@ -3,6 +3,8 @@
   const NAV = [
     { key: "apps", label: "大模型应用", path: "#/apps" },
     { key: "dev", label: "大模型开发平台", path: "#/dev" },
+    { key: "teach", label: "教学智能体", path: "#/teach" },
+    { key: "code", label: "在线编程", path: "#/code" },
     { key: "classroom", label: "课堂平台", path: "#/classroom" },
     { key: "competition", label: "竞赛报名系统", path: "#/competition" },
     { key: "admin", label: "管理系统", path: "#/admin" },

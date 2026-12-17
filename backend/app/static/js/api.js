@@ -206,6 +206,27 @@ const api = {
   stopServe: () => request("/api/dev/serve/stop", { method: "POST" }),
   devServeLog: (tail = 120) => request(`/api/dev/serve/log?tail=${tail}`),
   devChat: (body) => request("/api/dev/chat", { method: "POST", body }),
+  /* 教学智能体 */
+  teachOfferings: () => request("/api/teach/offerings"),
+  teachExams: (offeringId) => request(`/api/teach/exams?offering_id=${offeringId}`),
+  teachPacks: () => request("/api/teach/packs"),
+  teachPack: (id) => request(`/api/teach/packs/${id}`),
+  teachCreatePack: (body) => request("/api/teach/packs", { method: "POST", body }),
+  teachUpdateQuestion: (id, body) => request(`/api/teach/questions/${id}`, { method: "PATCH", body }),
+  teachDeleteQuestion: (id) => request(`/api/teach/questions/${id}`, { method: "DELETE" }),
+  teachToBank: (id) => request(`/api/teach/questions/${id}/to-bank`, { method: "POST", body: {} }),
+  teachPublish: (id, classIds) => request(`/api/teach/packs/${id}/publish`, { method: "POST", body: { class_ids: classIds } }),
+  teachRepublish: (id, classIds) => request(`/api/teach/packs/${id}/republish`, { method: "POST", body: { class_ids: classIds } }),
+  teachPosts: () => request("/api/teach/posts"),
+  teachPost: (id) => request(`/api/teach/posts/${id}`),
+  teachSubmit: (id, answers) => request(`/api/teach/posts/${id}/submit`, { method: "POST", body: { answers } }),
+  teachResult: (id) => request(`/api/teach/posts/${id}/result`),
+  teachSubmissions: (publishId) => request(`/api/teach/posts/${publishId}/submissions`),
+  teachGrade: (answerId, score, reason) => request(`/api/teach/answers/${answerId}/grade`, { method: "PATCH", body: { score, reason } }),
+  /* 在线编程 */
+  codeStatus: () => request("/api/code/status"),
+  codeProblems: () => request("/api/code/problems"),
+  codeRun: (problemId, code) => request("/api/code/run", { method: "POST", body: { problem_id: problemId, code } }),
 };
 
 /* ---------- 通用 UI 工具 ---------- */

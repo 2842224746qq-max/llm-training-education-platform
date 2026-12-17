@@ -372,3 +372,61 @@ class TrainChatRequest(BaseModel):
     messages: list[TrainMessage] = Field(min_length=1)
     temperature: float = Field(default=0.7, ge=0.0, le=2.0)
     max_tokens: int = Field(default=512, ge=16, le=4096)
+
+
+# ---------------------------- 教学智能体 ----------------------------
+
+
+class PackCreate(BaseModel):
+    offering_id: int
+    exam_id: int | None = None
+    instruction: str = Field(min_length=2, max_length=1000)
+    scope: str = ""
+    title: str = ""
+    spec: dict[str, int] | None = None
+
+
+class QuestionUpdate(BaseModel):
+    stem: str | None = Field(default=None, max_length=2000)
+    kind: Literal["single", "multiple", "judge", "short"] | None = None
+    options: list[str] | None = None
+    answer: str | None = Field(default=None, max_length=200)
+    explanation: str | None = Field(default=None, max_length=2000)
+    rubric: str | None = Field(default=None, max_length=1000)
+    score: float | None = Field(default=None, gt=0, le=50)
+
+
+class PackPublishIn(BaseModel):
+    class_ids: list[int] = []
+
+
+class SubmitAnswer(BaseModel):
+    question_id: int
+    answer: str = Field(default="", max_length=4000)
+
+
+class SubmitIn(BaseModel):
+    answers: list[SubmitAnswer] = Field(min_length=1)
+
+
+class GradeIn(BaseModel):
+    score: float = Field(ge=0)
+    reason: str = Field(default="", max_length=250)
+
+
+class BankQuestionIn(BaseModel):
+    stem: str = Field(min_length=2, max_length=2000)
+    answer: str = Field(min_length=1, max_length=200)
+    explanation: str = ""
+    rubric: str | None = None
+    reason: str = ""
+
+
+# ---------------------------- 在线编程 ----------------------------
+
+
+class CodeRunRequest(BaseModel):
+    problem_id: int
+    code: str = Field(min_length=1, max_length=60000)
+    stdin: str | None = None
+    timeout_sec: int | None = Field(default=None, ge=1, le=30)

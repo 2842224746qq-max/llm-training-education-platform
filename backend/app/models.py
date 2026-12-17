@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 from datetime import datetime
 from typing import Any
@@ -265,3 +266,254 @@ class TrainingJob(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
     started_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     finished_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+
+# ============================ 教学智能体 ============================
+
+
+class TeachingClass(Base):
+    """班级：任教关系与社区可见性都以它为单位。"""
+
+    __tablename__ = "teaching_classes"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    name: Mapped[str] = mapped_column(String(64), unique=True)
+    grade: Mapped[str] = mapped_column(String(32), default="")
+    school_year: Mapped[str] = mapped_column(String(16), default="2026-2027")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+
+
+class ClassMember(Base):
+    __tablename__ = "class_members"
+    __table_args__ = (UniqueConstraint("class_id", "user_id", name="uq_class_member"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    class_id: Mapped[int] = mapped_column(ForeignKey("teaching_classes.id"), index=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+
+
+class CourseOffering(Base):
+    """任教关系：某学年、某教师、在某班上某门课。教师可操作范围由它决定。"""
+
+    __tablename__ = "course_offerings"
+    __table_args__ = (UniqueConstraint("teacher_id", "class_id", "course_id", name="uq_offering"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    teacher_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    class_id: Mapped[int] = mapped_column(ForeignKey("teaching_classes.id"), index=True)
+    course_id: Mapped[int] = mapped_column(ForeignKey("courses.id"), index=True)
+    school_year: Mapped[str] = mapped_column(String(16), default="2026-2027")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+
+
+class Exam(Base):
+    """已发布的考试安排：时间、地点、范围由教师给，智能体不得编造。"""
+
+    __tablename__ = "exams"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    offering_id: Mapped[int] = mapped_column(ForeignKey("course_offerings.id"), index=True)
+    title: Mapped[str] = mapped_column(String(128))
+    exam_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+    place: Mapped[str] = mapped_column(String(128), default="")
+    scope: Mapped[str] = mapped_column(Text, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+
+
+class ReviewPack(Base):
+    """复习包：通知 + 资料 + 题目。version 每次重新发布 +1。"""
+
+    __tablename__ = "review_packs"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    offering_id: Mapped[int] = mapped_column(ForeignKey("course_offerings.id"), index=True)
+    exam_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    title: Mapped[str] = mapped_column(String(160), default="")
+    notice: Mapped[str] = mapped_column(Text, default="")
+    materials_json: Mapped[str] = mapped_column(Text, default="[]")
+    spec_json: Mapped[str] = mapped_column(Text, default="{}")
+    status: Mapped[str] = mapped_column(String(16), default="draft")
+    version: Mapped[int] = mapped_column(Integer, default=1)
+    instruction: Mapped[str] = mapped_column(Text, default="")
+    created_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+
+    @property
+    def materials(self) -> list:
+        return json.loads(self.materials_json or "[]")
+
+    @property
+    def spec(self) -> dict:
+        return json.loads(self.spec_json or "{}")
+
+
+class PackQuestion(Base):
+    """复习包里的题：题干/答案/解析/评分标准任一变化都触发该题作答重置。"""
+
+    __tablename__ = "pack_questions"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    pack_id: Mapped[int] = mapped_column(ForeignKey("review_packs.id"), index=True)
+    kind: Mapped[str] = mapped_column(String(16), default="single")
+    stem: Mapped[str] = mapped_column(Text, default="")
+    options_json: Mapped[str] = mapped_column(Text, default="[]")
+    answer: Mapped[str] = mapped_column(Text, default="")
+    explanation: Mapped[str] = mapped_column(Text, default="")
+    score: Mapped[float] = mapped_column(default=5.0)
+    rubric: Mapped[str] = mapped_column(Text, default="")
+    source: Mapped[str] = mapped_column(String(16), default="agent")
+    removed: Mapped[int] = mapped_column(Integer, default=0)
+    order_index: Mapped[int] = mapped_column(Integer, default=0)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+
+    @property
+    def options(self) -> list:
+        return json.loads(self.options_json or "[]")
+
+    @property
+    def fingerprint(self) -> str:
+        raw = "|".join([self.kind, self.stem, self.options_json, self.answer, self.explanation, self.rubric])
+        return hashlib.sha1(raw.encode("utf-8")).hexdigest()
+
+
+class SharedQuestion(Base):
+    """课程共享优质题库：同课程教师与管理员可改，改动留审计记录。"""
+
+    __tablename__ = "shared_questions"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    course_id: Mapped[int] = mapped_column(ForeignKey("courses.id"), index=True)
+    kind: Mapped[str] = mapped_column(String(16), default="single")
+    stem: Mapped[str] = mapped_column(Text, default="")
+    options_json: Mapped[str] = mapped_column(Text, default="[]")
+    answer: Mapped[str] = mapped_column(Text, default="")
+    explanation: Mapped[str] = mapped_column(Text, default="")
+    score: Mapped[float] = mapped_column(default=5.0)
+    rubric: Mapped[str] = mapped_column(Text, default="")
+    difficulty: Mapped[str] = mapped_column(String(16), default="medium")
+    status: Mapped[str] = mapped_column(String(16), default="active")
+    created_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+
+
+class AuditLog(Base):
+    """通用审计：题库增删改、教师改分都写这里。"""
+
+    __tablename__ = "audit_logs"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    target_type: Mapped[str] = mapped_column(String(32), default="")
+    target_id: Mapped[int] = mapped_column(Integer, default=0)
+    action: Mapped[str] = mapped_column(String(32), default="")
+    actor_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    before_json: Mapped[str] = mapped_column(Text, default="{}")
+    after_json: Mapped[str] = mapped_column(Text, default="{}")
+    reason: Mapped[str] = mapped_column(String(256), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+
+
+class PackPublish(Base):
+    """复习包在某个班级的发布记录（= 一条社区主帖），带内容版本号。"""
+
+    __tablename__ = "pack_publishes"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    pack_id: Mapped[int] = mapped_column(ForeignKey("review_packs.id"), index=True)
+    class_id: Mapped[int] = mapped_column(ForeignKey("teaching_classes.id"), index=True)
+    offering_id: Mapped[int] = mapped_column(ForeignKey("course_offerings.id"), index=True)
+    title: Mapped[str] = mapped_column(String(160), default="")
+    body: Mapped[str] = mapped_column(Text, default="")
+    version: Mapped[int] = mapped_column(Integer, default=1)
+    status: Mapped[str] = mapped_column(String(16), default="published")
+    published_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    published_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+
+
+class PackSubmission(Base):
+    """整份提交（教学）：提交后才解锁答案与解析，并触发自动评分。"""
+
+    __tablename__ = "pack_submissions"
+    __table_args__ = (UniqueConstraint("publish_id", "user_id", name="uq_submission"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    publish_id: Mapped[int] = mapped_column(ForeignKey("pack_publishes.id"), index=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    version: Mapped[int] = mapped_column(Integer, default=1)
+    status: Mapped[str] = mapped_column(String(16), default="draft")
+    score: Mapped[float] = mapped_column(default=0.0)
+    max_score: Mapped[float] = mapped_column(default=0.0)
+    submitted_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+
+
+class AnswerRecord(Base):
+    """逐题作答与评分：题目内容变化时只重置这一道题。"""
+
+    __tablename__ = "answer_records"
+    __table_args__ = (UniqueConstraint("submission_id", "question_id", name="uq_answer"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    submission_id: Mapped[int] = mapped_column(ForeignKey("pack_submissions.id"), index=True)
+    question_id: Mapped[int] = mapped_column(Integer, index=True)
+    fingerprint: Mapped[str] = mapped_column(String(64), default="")
+    answer: Mapped[str] = mapped_column(Text, default="")
+    score: Mapped[float] = mapped_column(default=0.0)
+    max_score: Mapped[float] = mapped_column(default=0.0)
+    state: Mapped[str] = mapped_column(String(16), default="answered")
+    feedback: Mapped[str] = mapped_column(Text, default="")
+    graded: Mapped[int] = mapped_column(Integer, default=0)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+
+
+class AgentTask(Base):
+    """智能体任务：生成、评分、发布都留状态与失败原因。"""
+
+    __tablename__ = "agent_tasks"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    kind: Mapped[str] = mapped_column(String(16), default="generate")
+    ref_id: Mapped[int] = mapped_column(Integer, default=0)
+    status: Mapped[str] = mapped_column(String(16), default="running")
+    message: Mapped[str] = mapped_column(String(512), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+
+# ============================ 在线编程 ============================
+
+
+class CodeProblem(Base):
+    """编程题：expected 为期望输出（逐行比较）。"""
+
+    __tablename__ = "code_problems"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    title: Mapped[str] = mapped_column(String(160))
+    description: Mapped[str] = mapped_column(Text, default="")
+    difficulty: Mapped[str] = mapped_column(String(16), default="入门")
+    template: Mapped[str] = mapped_column(Text, default="")
+    stdin: Mapped[str] = mapped_column(Text, default="")
+    expected: Mapped[str] = mapped_column(Text, default="")
+    course_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+
+
+class CodeRun(Base):
+    """一次运行：代码、输出、判定结果与执行后端（docker / local）。"""
+
+    __tablename__ = "code_runs"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    problem_id: Mapped[int] = mapped_column(ForeignKey("code_problems.id"), index=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    code: Mapped[str] = mapped_column(Text, default="")
+    status: Mapped[str] = mapped_column(String(16), default="ok")
+    stdout: Mapped[str] = mapped_column(Text, default="")
+    stderr: Mapped[str] = mapped_column(Text, default="")
+    passed: Mapped[int] = mapped_column(Integer, default=0)
+    backend: Mapped[str] = mapped_column(String(16), default="local")
+    duration_ms: Mapped[int] = mapped_column(Integer, default=0)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now)

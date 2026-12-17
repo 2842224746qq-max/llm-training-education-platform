@@ -11,12 +11,14 @@ from .db import Base, configure
 from .routers import (
     auth,
     chat,
+    coding,
     competitions,
     courses,
     files,
     multimodal,
     resources,
     system,
+    teaching,
     train,
     users,
     voice,
@@ -60,6 +62,8 @@ def create_app(db_url: str | None = None, seed: bool = True) -> FastAPI:
     app.include_router(voice.router)
     app.include_router(multimodal.router)
     app.include_router(train.router)
+    app.include_router(teaching.router)
+    app.include_router(coding.router)
 
     @app.get("/api/health", tags=["系统监控"])
     def health() -> dict:
