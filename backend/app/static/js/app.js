@@ -31,13 +31,14 @@
         `<a class="nav-item ${item.key === key ? "active" : ""}" href="${item.path}">${item.label}</a>`
     ).join("");
 
-    const isAdmin = key === "admin";
-    const right = isAdmin
-      ? '<button class="btn btn-primary" id="logout-btn" style="height:40px;padding:0 26px;font-size:15px">退出</button>'
-      : `<div class="user-chip" title="当前登录账号">
-           <span class="avatar">${escapeHtml((state.user?.name || state.user?.username || "U").slice(0, 1))}</span>
-           <span class="user-name">${escapeHtml(state.user?.username || "")}</span>
-         </div>`;
+    // 任何页面都显示账号与退出按钮（以前只有「管理系统」页才有，其它页面找不到登出）
+    const right = `
+      <div class="user-chip" title="当前登录账号">
+        <span class="avatar">${escapeHtml((state.user?.name || state.user?.username || "U").slice(0, 1))}</span>
+        <span class="user-name">${escapeHtml(state.user?.username || "")}</span>
+      </div>
+      <button class="btn" id="logout-btn" title="退出登录"
+        style="margin-left:12px;height:36px;padding:0 16px">退出</button>`;
 
     return `
       <header class="app-header">
