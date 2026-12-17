@@ -195,7 +195,9 @@ def _trim_to_spec(items: list[dict], spec: dict[str, int]) -> list[dict]:
     out: list[dict] = []
     for kind in order:
         want = spec.get(kind, 0)
-        out.extend(buckets.get(kind, [])[:want] if want else buckets.get(kind, []))
+        if not want:
+            continue  # 目标数量为 0 就一道都不要，否则补题会把整套题再塞一遍
+        out.extend(buckets.get(kind, [])[:want])
     return out
 
 

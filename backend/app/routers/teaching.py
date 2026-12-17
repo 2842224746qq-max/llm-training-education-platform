@@ -351,6 +351,22 @@ def to_bank(question_id: int, db: DB, user: Staff) -> dict:
 # ------------------------------------------------------------------ 发布与重发
 
 
+def _snapshot(db: DB, pack_id: int) -> dict:
+    """最近一次发布时的题目指纹快照；没有就返回空。"""
+    row = db.scalars(
+        select(AuditLog)
+        .where(AuditLog.target_type == "pack", AuditLog.target_id == pack_id,
+               AuditLog.action.in_(("publish", "republish")))
+        .order_by(desc(AuditLog.id))
+    ).first()
+    if not row:
+        return {}
+    try:
+        return json.loads(row.after_json).get("fingerprints", {}) or {}
+    except ValueError:
+        return {}
+
+
 def _publish_body(pack: ReviewPack, klass: TeachingClass) -> str:
     return f"{pack.notice}\n\n—— 由教师发布到「{klass.name}」课程社区 · 版本 v{pack.version}"
 
@@ -386,7 +402,10 @@ def publish_pack(pack_id: int, payload: PackPublishIn, db: DB, user: Staff) -> d
     pack.status = "published"
     pack.updated_at = now()
     _audit(db, "pack", pack.id, "publish", user.id,
-           after={"publishes": created, "skipped": skipped})
+           after={"publishes": created, "skipped": skipped,
+                  "fingerprints": {str(q.id): q.fingerprint for q in db.scalars(
+                      select(PackQuestion).where(PackQuestion.pack_id == pack.id,
+                                                 PackQuestion.removed == 0)).all()}})
     db.commit()
     return {"published": created, "skipped": skipped, "version": pack.version}
 
@@ -396,12 +415,9 @@ def republish_pack(pack_id: int, payload: PackPublishIn, db: DB, user: Staff) ->
     """编辑后重新发布：版本 +1；只重置「题干/答案/解析/评分标准真的变了」的题。"""
     pack = _pack_for(db, user, pack_id)
     rows = db.scalars(select(PackQuestion).where(PackQuestion.pack_id == pack.id)).all()
-    last_publish = db.scalars(
-        select(PackPublish).where(PackPublish.pack_id == pack.id).order_by(desc(PackPublish.published_at))
-    ).first()
-    since = last_publish.published_at if last_publish else pack.created_at
-    changed = [q.id for q in rows if not q.removed and q.updated_at > since]
-    kept = [q.id for q in rows if not q.removed and q.updated_at <= since]
+    snap = _snapshot(db, pack.id)
+    changed = [q.id for q in rows if not q.removed and snap.get(str(q.id)) != q.fingerprint]
+    kept = [q.id for q in rows if not q.removed and snap.get(str(q.id)) == q.fingerprint]
 
     pack.version += 1
     reset_count = 0
@@ -432,7 +448,8 @@ def republish_pack(pack_id: int, payload: PackPublishIn, db: DB, user: Staff) ->
                     submission.status = "draft"
     pack.updated_at = now()
     _audit(db, "pack", pack.id, "republish", user.id,
-           after={"version": pack.version, "changed": changed, "kept": len(kept), "reset": reset_count})
+           after={"version": pack.version, "changed": changed, "kept": len(kept), "reset": reset_count,
+                  "fingerprints": {str(q.id): q.fingerprint for q in rows if not q.removed}})
     db.commit()
     return {"version": pack.version, "changed_questions": changed,
             "kept_questions": len(kept), "reset_answers": reset_count}

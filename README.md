@@ -354,6 +354,39 @@ bash deploy/install.sh
 - 训练产物与日志：`runs/job-<id>/`；适配器推理回环端口 8860；本地模型回环端口 8861。
 - 手动重启：`supervisorctl -c /usr/supervisor/supervisord.conf restart llm-platform`。
 
+## 教学智能体（教师工作台 → 学生社区）
+
+按《教学智能体流程 v0.5》落地，业务规则由后端执行，模型只负责"起草"：
+
+```
+教师选班课 → 说一句话（题量从话里解析）→ 生成复习包（通知 / 资料 / 题目）
+   → 改题 / 删题（按题型缺额自动补题）/ 勾选入优质题库 → 发布到班级社区
+学生看帖（提交前响应里没有 answer 字段）→ 全部作答后整份提交
+   → 立刻解锁答案解析 + 自动评分（客观题规则比对；主观题模型评分，失败记 pending）
+教师复核改分 → 改题后重新发布：按"发布时的题目指纹快照"比对，只重置改过的题
+```
+
+- 接口：`/api/teach/*`（offerings、exams、packs、questions、to-bank、publish、republish、
+  posts、submit、result、submissions、answers/{id}/grade、bank）
+- 权限：教师只能操作自己任教的班课；学生只能看本班帖子；改题库、改分都写 `audit_logs`
+- 模型不可用时：出题退回**模板题**（接口 message 写明原因），主观题记 `pending` 不记零分
+- 页面：`#/teach`（教师：范围 / 打磨 / 复核；学生：社区 / 作答 / 结果）
+
+## 在线编程（代码在 Docker 容器里跑）
+
+```
+平台 → 127.0.0.1:8901（supervisor 常驻 SSH 隧道）→ 无卡机 dockerd → 一次性容器
+        docker run --rm -i --network none -m 256m --cpus 1 --pids-limit 64 --read-only
+```
+
+- 接口：`GET /api/code/status|problems|problems/{id}|runs`、`POST /api/code/run`
+- 沙箱服务：`deploy/code-sandbox/sandbox.py`（标准库实现，`X-Sandbox-Token` 鉴权，
+  只有 `/health` 与 `/run`；超时 `docker kill`，不落持久文件）
+- 沙箱机**不需要 GPU**（只跑 Python 判题），可用无卡模式省成本；
+  沙箱不可达时平台降级为本机受限子进程，并在结果里标 `backend=local`，界面会提示未使用容器隔离
+- 配置：`PLATFORM_SANDBOX_URL` / `PLATFORM_SANDBOX_TOKEN`（沙箱 token 在沙箱机 `~/.code-sandbox-token`）
+- 页面：`#/code`（题目 + 编辑器 + 运行结果）
+
 ## 界面结构
 
 | 页面           | 路径                | 说明                                                         |
@@ -361,6 +394,8 @@ bash deploy/install.sh
 | 登录           | `/login`            | 账号密码登录，token 存本地，401 自动回登录页                 |
 | 大模型应用     | `#/apps`            | 五个页签：文本模型 / 语音模型 / 视觉模型 / 全模态 / 调用记录 |
 | 大模型开发平台 | `#/dev`             | 训练任务 / 新建微调 / 推理体验 / 数据与基座四个页签（接 LLaMA Factory） |
+| 教学智能体     | `#/teach`           | 教师：范围 / 打磨题目 / 复核改分；学生：社区 / 作答 / 结果 |
+| 在线编程       | `#/code`            | 题目 + 编辑器，代码送 Docker 沙箱运行并判题              |
 | 课堂平台       | `#/classroom`       | 学历 / 课程方向筛选、关键字搜索、课程卡片与章节目录          |
 | 竞赛报名系统   | `#/competition`     | 赛事卡片、报名建队、队员管理、资格校审、作品提交             |
 | 管理系统       | `#/admin`           | 入口页（系统健康监控 / 用户管理 / 资源分配）                 |
