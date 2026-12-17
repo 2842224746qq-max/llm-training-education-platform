@@ -56,6 +56,8 @@ def fake_model(monkeypatch):
     """出题与评分都用替身：题目固定 3 道，主观题给 6 分。"""
     from app import teaching
 
+    # 模型“总是就绪”：_ensure_model 内部会去拉起真进程，测试里直接短路
+    monkeypatch.setattr(teaching, "_ensure_model", lambda: (True, ""))
     monkeypatch.setattr(
         teaching.local_llm,
         "chat",
