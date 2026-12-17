@@ -385,6 +385,7 @@ bash deploy/install.sh
 - 沙箱机**不需要 GPU**（只跑 Python 判题），可用无卡模式省成本；
   沙箱不可达时平台降级为本机受限子进程，并在结果里标 `backend=local`，界面会提示未使用容器隔离
 - 配置：`PLATFORM_SANDBOX_URL` / `PLATFORM_SANDBOX_TOKEN`（沙箱 token 在沙箱机 `~/.code-sandbox-token`）
+- 部署模板：`deploy/code-sandbox/`（服务 + systemd 单元 + 说明）、`deploy/code-tunnel.supervisor.conf`（双机隧道）；**单机部署**与「跑不了 Docker 时怎么办」见 `deploy/code-sandbox/README.md`
 - 页面：`#/code`（题目 + 编辑器 + 运行结果）
 
 ## 界面结构
