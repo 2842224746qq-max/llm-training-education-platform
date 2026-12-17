@@ -123,8 +123,14 @@ def _run_local(code: str, stdin_text: str, expected: str, timeout_sec: int, memo
 
 
 def run(code: str, stdin_text: str = "", expected: str = "", timeout_sec: int | None = None,
-        memory_mb: int = 256) -> dict:
-    """跑一次代码：优先远端容器，失败则本机降级，返回统一的判定结构。"""
+        memory_mb: int = 256, mode: str = "auto", retry: int = 1) -> dict:
+    """跑一次代码。
+
+    mode：
+      - `auto`：先远端容器，失败自动重试 `retry` 次，仍失败降级本机（结果标 degraded）
+      - `docker`：只用容器，失败直接返回错误 + `remote_failed=True`，交给用户点“重试/降级”
+      - `local`：跳过容器，直接本机受限执行
+    """
     timeout_sec = max(1, min(MAX_TIMEOUT, int(timeout_sec or SANDBOX_TIMEOUT)))
     if not code.strip():
         return {"status": "error", "stdout": "", "stderr": "代码为空", "passed": False,
@@ -133,11 +139,33 @@ def run(code: str, stdin_text: str = "", expected: str = "", timeout_sec: int | 
         return {"status": "error", "stdout": "", "stderr": "代码超过 64KB", "passed": False,
                 "duration_ms": 0, "backend": "none"}
 
-    if SANDBOX_URL and SANDBOX_TOKEN:
+    mode = (mode or "auto").lower()
+    if mode == "local":
+        return _run_local(code, stdin_text, expected, timeout_sec, memory_mb)
+
+    if not (SANDBOX_URL and SANDBOX_TOKEN):
+        if mode == "docker":
+            return {"status": "error", "stdout": "", "stderr": "没有配置远端沙箱（PLATFORM_SANDBOX_URL）",
+                    "passed": False, "duration_ms": 0, "backend": "none", "remote_failed": True}
+        fallback = _run_local(code, stdin_text, expected, timeout_sec, memory_mb)
+        fallback["degraded"] = True
+        return fallback
+
+    attempts = 1 + max(0, min(3, int(retry)))
+    last_error = None
+    for index in range(attempts):
+        if index:
+            time.sleep(0.8)  # 隧道抖动时给一次重连机会
         try:
             return _run_remote(code, stdin_text, expected, timeout_sec, memory_mb)
         except (urllib.error.URLError, OSError, ValueError, KeyError) as exc:
-            fallback = _run_local(code, stdin_text, expected, timeout_sec, memory_mb)
-            fallback["stderr"] = f"（远端沙箱不可用：{exc}）\n{fallback['stderr']}".strip()
-            return fallback
-    return _run_local(code, stdin_text, expected, timeout_sec, memory_mb)
+            last_error = exc
+
+    if mode == "docker":
+        return {"status": "error", "stdout": "", "stderr": f"远端沙箱不可用：{last_error}",
+                "passed": False, "duration_ms": 0, "backend": "docker", "remote_failed": True}
+    fallback = _run_local(code, stdin_text, expected, timeout_sec, memory_mb)
+    note = "（远端沙箱不可用：" + str(last_error) + "，已自动降级本机执行）"
+    fallback["stderr"] = (note + chr(10) + fallback["stderr"]).strip()
+    fallback["degraded"] = True
+    return fallback

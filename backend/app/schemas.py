@@ -430,3 +430,6 @@ class CodeRunRequest(BaseModel):
     code: str = Field(min_length=1, max_length=60000)
     stdin: str | None = None
     timeout_sec: int | None = Field(default=None, ge=1, le=30)
+    # auto：容器优先，失败自动重试后降级；docker：只用容器（失败交用户决定）；local：只用本机
+    mode: Literal["auto", "docker", "local"] = "auto"
+    retry: int = Field(default=1, ge=0, le=3)

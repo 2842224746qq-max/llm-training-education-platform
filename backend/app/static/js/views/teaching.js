@@ -365,7 +365,7 @@
   };
 
   /* ===================== 在线编程 ===================== */
-  const C = { problems: [], current: null, status: null, result: null, runs: [], code: null };
+  const C = { problems: [], current: null, status: null, result: null, runs: [], code: null, mode: "auto" };
 
   function renderCode(root) {
     const p = C.current;
@@ -373,8 +373,16 @@
       <h2 class="section-title">在线编程</h2>
       <p class="entry-desc" style="margin:-6px 0 14px">
         代码在 Docker 容器里执行（无网络、限 1 核 256MB、超时终止）。
-        沙箱状态：<b>${C.status && C.status.ok ? "容器隔离中（" + esc(C.status.docker) + "）" : "已降级为本机受限进程"}</b>
+        沙箱状态：<b>${C.status && C.status.ok ? "容器隔离中（" + esc(C.status.docker) + "）" : "不可用"}</b>
       </p>
+      <div class="row-between mb-12">
+        <span class="muted" style="font-size:13px">执行方式</span>
+        <select id="modeSel" style="height:32px">
+          <option value="auto" ${C.mode === "auto" ? "selected" : ""}>自动（容器优先，失败重试 1 次后降级本机）</option>
+          <option value="docker" ${C.mode === "docker" ? "selected" : ""}>只用容器（失败就报错，由你决定重试或降级）</option>
+          <option value="local" ${C.mode === "local" ? "selected" : ""}>只用本机（不占容器，隔离性弱）</option>
+        </select>
+      </div>
       <div class="grid-2">
         <div class="card">
           <div class="card-head"><span class="icon">${I.book}</span><h3>题目</h3></div>
@@ -394,8 +402,16 @@
               <div class="muted" style="font-size:13px">样例输入：<code>${esc(p.stdin)}</code>　期望输出：<code>${esc(p.expected)}</code></div>
               <textarea id="codeBox" rows="14" style="width:100%;margin-top:10px;font-family:monospace;font-size:13px">${esc(C.code !== null ? C.code : (p.template || ""))}</textarea>
               <div class="row-between" style="margin-top:10px">
-                <span class="muted" style="font-size:13px">${C.result ? `结果：${esc(C.result.status)} · ${C.result.passed ? "通过" : "未通过"} · ${C.result.duration_ms}ms · ${esc(C.result.backend)}` : ""}</span>
-                <button class="btn btn-primary" id="runBtn">运行</button>
+                <span style="font-size:13px">
+                  ${C.result ? `${C.result.passed ? '<span class="status-tag status-succeeded">通过</span>' : '<span class="status-tag status-failed">未通过</span>'}
+                    <span class="status-tag ${C.result.backend === "docker" ? "status-running" : "status-starting"}">${C.result.backend === "docker" ? "容器内执行" : C.result.backend === "local" ? "本机执行" : "未执行"}</span>
+                    ${C.result.degraded ? '<span class="status-tag status-starting">已降级</span>' : ""}
+                    <span class="muted">${C.result.duration_ms}ms</span>` : ""}
+                </span>
+                <span class="row-gap" style="gap:8px">
+                  ${C.result && C.result.remote_failed ? '<button class="btn btn-sm" id="retryRemote">重试容器</button><button class="btn btn-sm" id="useLocal">改用本机</button>' : ""}
+                  <button class="btn btn-primary" id="runBtn">运行</button>
+                </span>
               </div>
               ${C.result ? `<pre class="log-box" style="height:220px">${esc(C.result.stdout || "")}${C.result.stderr ? "\n[stderr] " + esc(C.result.stderr) : ""}</pre>` : ""}
             ` : '<p class="entry-desc">从左边选一道题开始。</p>'}
@@ -412,17 +428,28 @@
     });
     const box = root.querySelector("#codeBox");
     if (box) box.oninput = () => { C.code = box.value; };
-    const run = root.querySelector("#runBtn");
-    if (run) run.onclick = async () => {
-      if (run.disabled) return;
-      run.disabled = true; run.textContent = "运行中…";
-      if (box) C.code = box.value;
+    const modeSel = root.querySelector("#modeSel");
+    if (modeSel) modeSel.onchange = () => { C.mode = modeSel.value; toast(`执行方式：${modeSel.selectedOptions[0].textContent.slice(0, 12)}…`); };
+    const doRun = async (overrideMode) => {
+      const mode = overrideMode || C.mode;
+      const btn = root.querySelector("#runBtn");
+      if (btn) { btn.disabled = true; btn.textContent = "运行中…"; }
       try {
-        C.result = await api.codeRun(C.current.id, C.code || "");
-        renderCode(root);
-        const again = root.querySelector("#codeBox");
-        if (again) again.focus();
-      } catch (err) { toast(err.message); run.disabled = false; run.textContent = "运行"; }
+        C.result = await api.codeRun(C.current.id, (box && box.value) || C.code || "", mode);
+      } catch (err) {
+        toast(err.message);
+      }
+      renderCode(root);
+    };
+    ["#retryRemote", "#useLocal"].forEach((sel) => {
+      const el = root.querySelector(sel);
+      if (el) el.onclick = () => doRun(sel === "#retryRemote" ? "docker" : "local");
+    });
+    const run = root.querySelector("#runBtn");
+    if (run) run.onclick = () => {
+      if (run.disabled) return;
+      if (box) C.code = box.value;
+      doRun(C.mode);
     };
   }
 

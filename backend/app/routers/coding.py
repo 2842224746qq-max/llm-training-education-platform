@@ -59,6 +59,8 @@ def run_code(payload: CodeRunRequest, db: DB, user: CurrentUser) -> dict:
         stdin_text=payload.stdin if payload.stdin is not None else problem.stdin,
         expected=problem.expected,
         timeout_sec=payload.timeout_sec or None,
+        mode=payload.mode,
+        retry=payload.retry,
     )
     record = CodeRun(
         problem_id=problem.id,
@@ -82,6 +84,8 @@ def run_code(payload: CodeRunRequest, db: DB, user: CurrentUser) -> dict:
         "stderr": result["stderr"],
         "duration_ms": result["duration_ms"],
         "backend": result["backend"],
+        "degraded": bool(result.get("degraded")),
+        "remote_failed": bool(result.get("remote_failed")),
         "expected": problem.expected,
     }
 

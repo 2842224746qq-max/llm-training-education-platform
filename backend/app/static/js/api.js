@@ -226,7 +226,8 @@ const api = {
   /* 在线编程 */
   codeStatus: () => request("/api/code/status"),
   codeProblems: () => request("/api/code/problems"),
-  codeRun: (problemId, code) => request("/api/code/run", { method: "POST", body: { problem_id: problemId, code } }),
+  codeRun: (problemId, code, mode = "auto") =>
+    request("/api/code/run", { method: "POST", body: { problem_id: problemId, code, mode } }),
 };
 
 /* ---------- 通用 UI 工具 ---------- */
