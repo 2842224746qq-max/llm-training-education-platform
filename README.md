@@ -8,6 +8,20 @@
 界面参照《整体架构与功能说明》的产品域划分：顶部导航为大模型应用 / 大模型开发平台 / 课堂平台 /
 竞赛报名系统 / 管理系统，管理系统下设系统健康监控、用户管理、资源分配。
 
+## 访问入口（先看这个）
+
+| 场景 | 地址 | 说明 |
+| --- | --- | --- |
+| **线上部署（当前）** | **<http://117.50.223.171:7860>** | 就是这一条，浏览器直接打开；由 supervisor 常驻 |
+| 本机开发调试 | <http://127.0.0.1:8000> | 只在服务器/开发机上有效，默认 `--host 127.0.0.1`，外网访问不到 |
+| 接口文档 | `/docs` | 拼在上面任一地址后面，例如 <http://117.50.223.171:7860/docs> |
+
+> ⚠️ **8000 不是线上地址**。这台 CompShare 实例的安全组只放行了 **7860 / 8888**，
+> 其他端口即使服务起起来、即使绑了 `0.0.0.0`，外网也连不上。要换端口必须先在云控制台放行，
+> 然后改 `deploy/llm-platform.supervisor.conf` 里的 `--port`。
+> 另外别同时跑两个实例（`uv run ... --port 8000` 和 supervisor 那份共用一个 SQLite 库与同一块 GPU，
+> 会 `database is locked`、互相抢显存）。
+
 ## 技术栈
 
 | 层            | 选型                                                          |
@@ -51,11 +65,13 @@ runs/                # 运行时产物：每个训练任务一个 job-<id>/（�
 
 ```bash
 uv sync                                   # 安装依赖（含 dev 组）
+# 仅本机调试：默认只绑 127.0.0.1，外网访问不到；线上请用 supervisor 的 7860
 uv run uvicorn app.main:create_app --factory --app-dir backend --reload --port 8000
 ```
 
-打开 <http://127.0.0.1:8000> 会自动跳转登录页；接口文档在 <http://127.0.0.1:8000/docs>。
-服务器部署走 `bash deploy/install.sh`（见「部署到 GPU 服务器」），默认监听 7860。
+- 本机调试：打开 <http://127.0.0.1:8000>（自动跳登录页），接口文档在 `/docs`
+- **线上访问：<http://117.50.223.171:7860>**（`bash deploy/install.sh` 部署，见「部署到 GPU 服务器」）
+- 调试完记得停掉手动的实例，只保留 supervisor 那一个，否则两个进程会抢同一个库和同一块显卡
 
 > 「大模型开发平台」需要 `third_party/llamafactory/.venv`（`deploy/install.sh` 会建；手工建是
 > `uv venv --python 3.11 third_party/llamafactory/.venv && uv pip install -e third_party/llamafactory`）。
@@ -346,7 +362,8 @@ bash deploy/install.sh
 （`third_party/llamafactory/.venv`）、生成 `backend/.env`、把
 `deploy/llm-platform.supervisor.conf` 写进 `/etc/supervisor/conf.d/` 并拉起服务。
 
-- 服务地址：<http://<服务器IP>:7860>（这台实例对外只放开了 7860 / 8888，所以平台占用 7860；
+- 服务地址：<http://<服务器IP>:7860> —— **不是 8000**。这台实例对外只放开了 7860 / 8888，
+  其他端口外网一律不通（安全组），所以平台占用 7860；
   原先的 Stable Diffusion WebUI 已停用并连同它的 conda 环境一起删除、`/start.d/sd.sh`
   改名为 `sd.sh.disabled`，平台不需要它）。
 - 全部配置集中在 `deploy/platform.env.example`（复制为 `backend/.env`），
