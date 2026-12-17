@@ -138,7 +138,7 @@
                     <div><span class="badge badge-soft">${KIND_LABEL[q.kind] || q.kind}</span> ${i + 1}. ${esc(q.stem)}（${q.score} 分）</div>
                     ${q.options.length ? `<div class="muted" style="margin-top:6px">${q.options.map((o) => esc(o)).join("　")}</div>` : ""}
                     <input data-ans="${q.id}" placeholder="${q.kind === "short" ? "写要点" : "填答案，如 A / 对"}"
-                      value="${esc((post.answers[q.id] || {}).answer || "")}" style="margin-top:8px;width:100%;height:34px;border:1px solid var(--border-strong);border-radius:4px;padding:0 10px" />
+                      value="${esc(T.answers[q.id] !== undefined ? T.answers[q.id] : ((post.answers[q.id] || {}).answer || ""))}" style="margin-top:8px;width:100%;height:34px;border:1px solid var(--border-strong);border-radius:4px;padding:0 10px" />
                     ${post.answer_unlocked ? `<div class="muted" style="font-size:13px;margin-top:6px">答案：${esc(q.answer)}　解析：${esc(q.explanation || "-")}</div>` : ""}
                   </div>
                 </div>`).join("")}
@@ -176,8 +176,37 @@
       <p class="entry-desc" style="margin:-6px 0 14px">
         ${teacher ? "选班课 → 说需求 → 生成并打磨复习包 → 发布到班级社区 → 复核改分。题目只由你确认后才发给学生。" : "本班老师发布的复习包会出现在这里；全部题目作答后整份提交，才能看到答案解析与分数。"}
       </p>
-      ${teacher ? teacherPackPane() : studentPane()}`;
+      <div id="teachPane">${teacher ? teacherPackPane() : studentPane()}</div>`;
     bindTeach(root);
+  }
+
+  /* 局部刷新：只重建 #teachPane，避免整页重渲染把输入框和滚动位置冲掉 */
+  function refreshPane(root) {
+    const pane = root.querySelector("#teachPane");
+    if (!pane) return renderTeach(root);
+    const active = document.activeElement;
+    const focusId = active && active.id ? active.id : (active && active.dataset ? Object.keys(active.dataset)[0] : "");
+    const focusKey = active && active.dataset ? (active.dataset.ans || active.dataset.grade || "") : "";
+    const caret = active && active.selectionStart != null ? active.selectionStart : null;
+
+    pane.innerHTML = isTeacher() ? teacherPackPane() : studentPane();
+    bindTeach(root);
+
+    if (active) {
+      let next = focusId ? document.getElementById(focusId) : null;
+      if (!next && focusKey && active.dataset.ans) {
+        next = root.querySelector(`[data-ans="${active.dataset.ans}"]`);
+      }
+      if (!next && focusKey && active.dataset.grade) {
+        next = root.querySelector(`[data-grade="${active.dataset.grade}"]`);
+      }
+      if (next && next.focus) {
+        next.focus();
+        if (caret != null && next.setSelectionRange) {
+          try { next.setSelectionRange(caret, caret); } catch (e) { /* 非文本输入忽略 */ }
+        }
+      }
+    }
   }
 
   function bindTeach(root) {
@@ -189,7 +218,8 @@
       renderTeach(root);
     });
     bindInput("#tExam", (e) => { T.examId = Number(e.target.value); });
-    bindInput("#tIns", (e) => { T.instruction = e.target.value; });
+    const insEl = root.querySelector("#tIns");
+    if (insEl) insEl.oninput = () => { T.instruction = insEl.value; };
 
     const gen = root.querySelector("#tGen");
     if (gen) gen.onclick = async () => {
@@ -200,7 +230,7 @@
         });
         toast(`已生成 ${created.count} 道题：${created.message}`);
         T.pack = await api.teachPack(created.pack_id);
-        renderTeach(root);
+        refreshPane(root);
       } catch (err) { toast(err.message); gen.disabled = false; gen.textContent = "生成复习包"; }
     };
 
@@ -222,7 +252,7 @@
             });
             T.pack = await api.teachPack(T.pack.id);
             toast("已保存（改动会在重新发布时只重置这道题）");
-            renderTeach(root);
+            refreshPane(root);
           },
         });
       };
@@ -233,7 +263,7 @@
           const res = await api.teachDeleteQuestion(Number(el.dataset.delq));
           toast(`已删除，补了 ${res.added.length} 道（缺额 ${JSON.stringify(res.deficit)}）`);
           T.pack = await api.teachPack(T.pack.id);
-          renderTeach(root);
+          refreshPane(root);
         } catch (err) { toast(err.message); }
       };
     });
@@ -249,7 +279,7 @@
         const res = await api.teachPublish(T.pack.id, [T.offerings.find((o) => o.offering_id === T.offeringId).class_id]);
         toast(`已发布（帖子 #${res.published.join(",")}）`);
         T.pack = await api.teachPack(T.pack.id);
-        renderTeach(root);
+        refreshPane(root);
       } catch (err) { toast(err.message); }
     };
     const republish = root.querySelector("#tRepublish");
@@ -258,13 +288,13 @@
         const res = await api.teachRepublish(T.pack.id, []);
         toast(`版本 v${res.version}，改动题 ${res.changed_questions.length} 道，重置作答 ${res.reset_answers} 条`);
         T.pack = await api.teachPack(T.pack.id);
-        renderTeach(root);
+        refreshPane(root);
       } catch (err) { toast(err.message); }
     };
     root.querySelectorAll("[data-subs]").forEach((el) => {
       el.onclick = async () => {
         T.submissions = await api.teachSubmissions(Number(el.dataset.subs));
-        renderTeach(root);
+        refreshPane(root);
       };
     });
     root.querySelectorAll("[data-gradebtn]").forEach((el) => {
@@ -280,15 +310,24 @@
 
     /* 学生端 */
     root.querySelectorAll("[data-open]").forEach((el) => {
-      el.onclick = async () => { T.post = await api.teachPost(Number(el.dataset.open)); renderTeach(root); };
+      el.onclick = async () => {
+        T.answers = {};
+        T.post = await api.teachPost(Number(el.dataset.open));
+        refreshPane(root);
+      };
     });
     root.querySelectorAll("[data-ans]").forEach((el) => {
-      el.onchange = () => { T.answers[Number(el.dataset.ans)] = el.value; };
+      const save = () => { T.answers[Number(el.dataset.ans)] = el.value; };
+      el.oninput = save;
+      el.onchange = save;
     });
     const back = root.querySelector("#tBack");
-    if (back) back.onclick = () => { T.post = null; renderTeach(root); };
+    if (back) back.onclick = () => { T.post = null; T.answers = {}; refreshPane(root); };
     const submit = root.querySelector("#tSubmit");
     if (submit) submit.onclick = async () => {
+      if (submit.disabled) return;
+      submit.disabled = true;
+      submit.textContent = "提交中…";
       const payload = T.post.questions.map((q) => {
         const input = root.querySelector(`[data-ans="${q.id}"]`);
         return { question_id: q.id, answer: input ? input.value : (T.answers[q.id] || "") };
@@ -297,8 +336,12 @@
         const res = await api.teachSubmit(T.post.id, payload);
         toast(`已提交：${res.score}/${res.max_score}${res.pending_count ? `，${res.pending_count} 题待评分` : ""}`);
         T.post = await api.teachPost(T.post.id);
-        renderTeach(root);
-      } catch (err) { toast(err.message); }
+        refreshPane(root);
+      } catch (err) {
+        toast(err.message);
+        submit.disabled = false;
+        submit.textContent = "整份提交";
+      }
     };
   }
 
@@ -322,7 +365,7 @@
   };
 
   /* ===================== 在线编程 ===================== */
-  const C = { problems: [], current: null, status: null, result: null, runs: [] };
+  const C = { problems: [], current: null, status: null, result: null, runs: [], code: null };
 
   function renderCode(root) {
     const p = C.current;
@@ -349,7 +392,7 @@
             ${p ? `
               <p class="entry-desc">${esc(p.description)}</p>
               <div class="muted" style="font-size:13px">样例输入：<code>${esc(p.stdin)}</code>　期望输出：<code>${esc(p.expected)}</code></div>
-              <textarea id="codeBox" rows="14" style="width:100%;margin-top:10px;font-family:monospace;font-size:13px">${esc(p.template || "")}</textarea>
+              <textarea id="codeBox" rows="14" style="width:100%;margin-top:10px;font-family:monospace;font-size:13px">${esc(C.code !== null ? C.code : (p.template || ""))}</textarea>
               <div class="row-between" style="margin-top:10px">
                 <span class="muted" style="font-size:13px">${C.result ? `结果：${esc(C.result.status)} · ${C.result.passed ? "通过" : "未通过"} · ${C.result.duration_ms}ms · ${esc(C.result.backend)}` : ""}</span>
                 <button class="btn btn-primary" id="runBtn">运行</button>
@@ -360,14 +403,25 @@
         </div>
       </div>`;
     root.querySelectorAll("[data-pick]").forEach((el) => {
-      el.onclick = () => { C.current = C.problems.find((x) => x.id === Number(el.dataset.pick)); C.result = null; renderCode(root); };
+      el.onclick = () => {
+        C.current = C.problems.find((x) => x.id === Number(el.dataset.pick));
+        C.result = null;
+        C.code = null; // 换题才回到模板，同一题不覆盖用户写的代码
+        renderCode(root);
+      };
     });
+    const box = root.querySelector("#codeBox");
+    if (box) box.oninput = () => { C.code = box.value; };
     const run = root.querySelector("#runBtn");
     if (run) run.onclick = async () => {
+      if (run.disabled) return;
       run.disabled = true; run.textContent = "运行中…";
+      if (box) C.code = box.value;
       try {
-        C.result = await api.codeRun(C.current.id, root.querySelector("#codeBox").value);
+        C.result = await api.codeRun(C.current.id, C.code || "");
         renderCode(root);
+        const again = root.querySelector("#codeBox");
+        if (again) again.focus();
       } catch (err) { toast(err.message); run.disabled = false; run.textContent = "运行"; }
     };
   }
