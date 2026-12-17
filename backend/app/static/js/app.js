@@ -33,12 +33,12 @@
 
     // 任何页面都显示账号与退出按钮（以前只有「管理系统」页才有，其它页面找不到登出）
     const right = `
-      <div class="user-chip" title="当前登录账号">
+      <div class="user-chip" id="user-chip" title="点击切换账号（会退出当前登录）" style="cursor:pointer">
         <span class="avatar">${escapeHtml((state.user?.name || state.user?.username || "U").slice(0, 1))}</span>
         <span class="user-name">${escapeHtml(state.user?.username || "")}</span>
       </div>
-      <button class="btn" id="logout-btn" title="退出登录"
-        style="margin-left:12px;height:36px;padding:0 16px">退出</button>`;
+      <button class="btn" id="logout-btn" title="退出登录 / 切换账号"
+        style="margin-left:12px;height:36px;padding:0 16px">切换账号</button>`;
 
     return `
       <header class="app-header">
@@ -55,7 +55,7 @@
     document.getElementById("brand-home")?.addEventListener("click", () => {
       window.location.hash = "#/apps";
     });
-    document.getElementById("logout-btn")?.addEventListener("click", async () => {
+    const doLogout = async () => {
       try {
         await api.logout();
       } catch (e) {
@@ -63,7 +63,9 @@
       }
       Auth.clear();
       window.location.href = "/login";
-    });
+    };
+    document.getElementById("logout-btn")?.addEventListener("click", doLogout);
+    document.getElementById("user-chip")?.addEventListener("click", doLogout);
   }
 
   function runCleanups() {
