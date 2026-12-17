@@ -202,6 +202,7 @@ def test_code_run_uses_sandbox(client, student):
     assert run.status_code == 200, run.text
     body = run.json()
     assert body["passed"] is True and body["backend"] == "docker"
+    assert body["degraded"] is False and body["remote_failed"] is False
     runs = client.get("/api/code/runs", headers=student).json()
     assert runs and runs[0]["problem_id"] == problems[0]["id"]
 
