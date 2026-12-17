@@ -74,9 +74,10 @@ def fake_sandbox(monkeypatch):
     monkeypatch.setattr(
         coding,
         "run",
-        lambda code, stdin_text="", expected="", timeout_sec=None, memory_mb=256: {
-            "status": "ok", "stdout": expected + "\n", "stderr": "",
+        lambda code, stdin_text="", expected="", timeout_sec=None, memory_mb=256, mode="auto", retry=1: {
+            "status": "ok", "stdout": expected + chr(10), "stderr": "",
             "passed": bool(expected), "duration_ms": 42, "backend": "docker",
+            "degraded": False, "remote_failed": False,
         },
     )
     monkeypatch.setattr(coding, "sandbox_health", lambda timeout=3.0: {"ok": True, "docker": "stub", "backend": "docker"})
