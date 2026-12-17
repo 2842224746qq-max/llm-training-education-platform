@@ -30,6 +30,26 @@ _KIND_PATTERNS = {
 }
 
 
+MODEL_WAIT_SECONDS = 150  # 教师点"生成"是明确动作，允许等模型加载完
+
+
+def _ensure_model() -> tuple[bool, str]:
+    """确保本地模型在跑：没起来就自己拉起并等它就绪（最多等 MODEL_WAIT_SECONDS）。
+
+    教学智能体不像 /api/chat 那样会顺带预热，之前模型被训练停掉后就一直连不上，
+    生成只能退回模板题。这里自己做一次“拉起 + 等就绪”。
+    """
+    status = local_llm.status()
+    if not status.get("enabled"):
+        return False, "本地模型未启用（PLATFORM_LOCAL_ENABLED=0）"
+    if status.get("up"):
+        return True, ""
+    result = local_llm.start(wait=MODEL_WAIT_SECONDS)
+    if result.get("ok") and local_llm.status().get("up"):
+        return True, ""
+    return False, result.get("message", "本地模型未就绪")
+
+
 def parse_spec(instruction: str) -> dict[str, int]:
     """从教师原话里抽出题型数量，抽不到就用默认值。"""
     spec: dict[str, int] = {}
@@ -170,6 +190,12 @@ def _template_questions(context: dict, spec: dict[str, int], reason: str) -> lis
 
 def generate_questions(context: dict, spec: dict[str, int]) -> tuple[list[dict], str]:
     """生成候选题：先试本地模型，失败退回模板题。返回 (题目, 说明)。"""
+    ready, reason_text = _ensure_model()
+    if not ready:
+        return _template_questions(context, spec, reason_text), (
+            f"已退回模板题：{reason_text}（可在「大模型应用」里发一条消息预热模型，或在"
+            "「大模型开发平台 → 数据与基座」确认本地模型状态）"
+        )
     messages = _prompt(context, spec)
     result = local_llm.chat(messages, temperature=0.4, max_tokens=1800)
     if result.get("ok"):
@@ -240,6 +266,9 @@ def grade_short(stem: str, reference: str, rubric: str, student: str, max_score:
             ),
         },
     ]
+    ready, _ = _ensure_model()
+    if not ready:
+        return {"ok": False, "score": 0.0, "feedback": "本地模型未就绪，评分待重试", "pending": True}
     result = local_llm.chat(messages, temperature=0.1, max_tokens=300)
     if not result.get("ok"):
         return {"ok": False, "score": 0.0, "feedback": "评分服务暂不可用，等待重试", "pending": True}
